@@ -8,6 +8,8 @@ struct ContentView: View {
     @State private var pendingBrowserURL: URL?
     @State private var showSleepSheet: Bool = false
 
+    private let accentRose = Color(red: 0.96, green: 0.26, blue: 0.44)
+
     var body: some View {
         ZStack(alignment: .bottom) {
             TabView(selection: $selectedTab) {
@@ -17,8 +19,9 @@ struct ContentView: View {
                     pendingURL: $pendingBrowserURL,
                     onOpenSleepTimer: { showSleepSheet = true }
                 )
+                .toolbar(coordinator.isFullscreen ? .hidden : .visible, for: .tabBar)
                 .tabItem {
-                    Label("Trình duyệt", systemImage: "globe")
+                    Label("Trình duyệt", systemImage: "safari.fill")
                 }
                 .tag(0)
 
@@ -26,8 +29,9 @@ struct ContentView: View {
                     coordinator: coordinator,
                     onOpenSleepTimer: { showSleepSheet = true }
                 )
+                .toolbar(coordinator.isFullscreen ? .hidden : .visible, for: .tabBar)
                 .tabItem {
-                    Label("Video Offline", systemImage: "film.stack")
+                    Label("Video Offline", systemImage: "play.square.stack.fill")
                 }
                 .tag(1)
 
@@ -42,14 +46,15 @@ struct ContentView: View {
                         selectedTab = 0
                     }
                 )
+                .toolbar(coordinator.isFullscreen ? .hidden : .visible, for: .tabBar)
                 .tabItem {
                     Label("Link & Cài đặt", systemImage: "slider.horizontal.3")
                 }
                 .tag(2)
             }
+            .tint(accentRose)
 
-            // Thanh Mini-Player nổi phía trên TabBar khi đang phát ở tab khác
-            if shouldShowMiniBar {
+            if shouldShowMiniBar && !coordinator.isFullscreen {
                 miniPlayerBar
                     .padding(.horizontal, 10)
                     .padding(.bottom, 56)
@@ -57,16 +62,18 @@ struct ContentView: View {
 
             if let toast = coordinator.toastMessage {
                 Text(toast)
-                    .font(.footnote.weight(.medium))
+                    .font(.footnote.weight(.semibold))
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    .background(Color.black.opacity(0.82))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(Color(red: 0.14, green: 0.16, blue: 0.24).opacity(0.95))
+                    .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1))
                     .clipShape(Capsule())
-                    .padding(.bottom, shouldShowMiniBar ? 118 : 64)
+                    .padding(.bottom, (shouldShowMiniBar && !coordinator.isFullscreen) ? 118 : 64)
                     .transition(.opacity)
             }
         }
+        .statusBarHidden(coordinator.isFullscreen)
         .animation(.easeInOut(duration: 0.2), value: coordinator.toastMessage)
         .confirmationDialog("Hẹn giờ tự tắt phát", isPresented: $showSleepSheet, titleVisibility: .visible) {
             Button("Sau 15 phút") { coordinator.startSleepTimer(minutes: 15) }
@@ -91,10 +98,11 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(coordinator.currentTitle)
                     .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
                     .lineLimit(1)
                 Text(coordinator.currentSubtitle)
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.white.opacity(0.7))
                     .lineLimit(1)
             }
             .onTapGesture {
@@ -107,6 +115,7 @@ struct ContentView: View {
                 coordinator.seek(bySeconds: -10)
             } label: {
                 Image(systemName: "gobackward.10")
+                    .foregroundStyle(.white)
             }
 
             Button {
@@ -114,18 +123,21 @@ struct ContentView: View {
             } label: {
                 Image(systemName: coordinator.isPlaying ? "pause.fill" : "play.fill")
                     .font(.title3)
+                    .foregroundStyle(accentRose)
             }
 
             Button {
                 coordinator.seek(bySeconds: 10)
             } label: {
                 Image(systemName: "goforward.10")
+                    .foregroundStyle(.white)
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(.ultraThinMaterial)
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.14), lineWidth: 1))
         .clipShape(RoundedRectangle(cornerRadius: 16))
-        .shadow(color: .black.opacity(0.15), radius: 6, y: 2)
+        .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
     }
 }

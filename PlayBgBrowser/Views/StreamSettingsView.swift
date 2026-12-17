@@ -2,6 +2,7 @@ import SwiftUI
 
 struct StreamSettingsView: View {
     @ObservedObject var coordinator: PlaybackCoordinator
+    @ObservedObject var orientation = OrientationManager.shared
     let onPlayDirectURL: (URL, String) -> Void
     let onOpenBookmark: (URL) -> Void
 
@@ -42,14 +43,24 @@ struct StreamSettingsView: View {
                     }
                 }
 
-                Section("Phát nền & Hẹn giờ tắt") {
-                    Toggle("Phát khi tắt màn hình", isOn: $coordinator.backgroundPlayEnabled)
+                Section("Phát nền, Chặn quảng cáo & Màn hình") {
+                    Toggle("Phát nền khi tắt màn hình", isOn: $coordinator.backgroundPlayEnabled)
+                    Toggle("Chặn quảng cáo YouTube & Web (2 tầng)", isOn: $coordinator.adBlockEnabled)
                     Toggle("Trình duyệt chế độ Máy tính (Desktop)", isOn: $coordinator.desktopMode)
+
+                    Button {
+                        orientation.toggleLandscape()
+                    } label: {
+                        Label(
+                            orientation.isLandscapeLocked ? "Đang khóa xoay ngang — Nhấn để về dọc" : "Xoay ngang màn hình (Landscape)",
+                            systemImage: orientation.isLandscapeLocked ? "iphone" : "iphone.landscape"
+                        )
+                    }
 
                     VStack(alignment: .leading, spacing: 8) {
                         Text(
                             coordinator.sleepTimerRemainingSec > 0
-                                ? "Đang đếm ngược: \(BrowserURLHelper.formatDuration(Double(coordinator.sleepTimerRemainingSec)))"
+                                ? "Hẹn giờ tắt: còn \(BrowserURLHelper.formatDuration(Double(coordinator.sleepTimerRemainingSec)))"
                                 : "Hẹn giờ tự dừng phát"
                         )
                         .font(.subheadline)
@@ -119,12 +130,14 @@ struct StreamSettingsView: View {
                     }
                 }
 
-                Section("Mẹo sử dụng trên iOS") {
-                    Text("• Video Offline và link .mp4 / .m3u8 phát bằng AVPlayer chạy nền khi khóa màn hình 100% ổn định kèm nút điều khiển màn hình khóa.\n• Với trình duyệt web (như YouTube), hãy bật \"Chế độ Máy tính (Desktop)\" hoặc thu nhỏ Picture-in-Picture (PiP) nếu trang web tự dừng khi khóa màn hình — hoặc bấm nút Phát ngay trên màn hình khóa để tiếp tục nghe.")
+                Section("Mẹo xem YouTube & Video mượt trên iPhone") {
+                    Text("• Bấm chip \"Full\" hoặc \"Xoay ngang\" trên thanh Trình duyệt để xem toàn màn hình tràn viền ngay cả khi iPhone đang khóa xoay.\n• Bật \"Chặn QC\" để tự động lọc quảng cáo mạng và bỏ qua quảng cáo YouTube.\n• Nếu khóa màn hình mà YouTube tạm dừng, hãy bấm nút Phát ngay trên màn hình khóa hoặc bật Chế độ Máy tính (Desktop).")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(Color(red: 0.05, green: 0.06, blue: 0.09))
             .navigationTitle("Link & Cài đặt")
             .navigationBarTitleDisplayMode(.inline)
         }

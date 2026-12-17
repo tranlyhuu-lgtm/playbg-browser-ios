@@ -23,6 +23,16 @@ final class PlaybackCoordinator: ObservableObject {
             UserDefaults.standard.set(desktopMode, forKey: Keys.desktopMode)
         }
     }
+    @Published var adBlockEnabled: Bool = true {
+        didSet {
+            UserDefaults.standard.set(adBlockEnabled, forKey: Keys.adBlockEnabled)
+            if let wv = webView {
+                AdBlockerEngine.shared.applyContentRules(to: wv.configuration.userContentController, enabled: adBlockEnabled)
+                wv.evaluateJavaScript("window.__playBgAdBlockEnabled = \(adBlockEnabled ? "true" : "false");", completionHandler: nil)
+            }
+        }
+    }
+    @Published var isFullscreen: Bool = false
     @Published var isAppInBackground: Bool = false
     @Published var playbackSpeed: Float = 1.0
     @Published var repeatOne: Bool = false
@@ -51,12 +61,16 @@ final class PlaybackCoordinator: ObservableObject {
     private enum Keys {
         static let backgroundPlay = "playbg_enabled"
         static let desktopMode = "playbg_desktop_mode"
+        static let adBlockEnabled = "playbg_adblock_enabled"
         static let bookmarks = "playbg_bookmarks"
     }
 
     private init() {
         if UserDefaults.standard.object(forKey: Keys.backgroundPlay) != nil {
             backgroundPlayEnabled = UserDefaults.standard.bool(forKey: Keys.backgroundPlay)
+        }
+        if UserDefaults.standard.object(forKey: Keys.adBlockEnabled) != nil {
+            adBlockEnabled = UserDefaults.standard.bool(forKey: Keys.adBlockEnabled)
         }
         desktopMode = UserDefaults.standard.bool(forKey: Keys.desktopMode)
         loadBookmarks()

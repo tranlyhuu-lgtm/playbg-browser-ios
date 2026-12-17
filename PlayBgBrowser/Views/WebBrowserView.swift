@@ -14,168 +14,55 @@ final class BrowserNavModel: ObservableObject {
 
 struct WebBrowserView: View {
     @ObservedObject var coordinator: PlaybackCoordinator
+    @ObservedObject var orientation = OrientationManager.shared
     @ObservedObject var navModel: BrowserNavModel
     @Binding var pendingURL: URL?
     let onOpenSleepTimer: () -> Void
 
     @State private var urlInput: String = "https://m.youtube.com"
+    @State private var showFullscreenControls: Bool = true
     @FocusState private var isUrlFocused: Bool
 
+    private let brandGradient = LinearGradient(
+        colors: [Color(red: 0.95, green: 0.25, blue: 0.42), Color(red: 0.49, green: 0.23, blue: 0.93)],
+        startPoint: .leading,
+        endPoint: .trailing
+    )
+
     var body: some View {
-        VStack(spacing: 0) {
-            // Thanh địa chỉ & điều hướng
-            VStack(spacing: 8) {
-                HStack(spacing: 6) {
-                    Button {
-                        coordinator.webView?.goBack()
-                    } label: {
-                        Image(systemName: "chevron.backward")
-                            .frame(width: 28, height: 28)
-                    }
-                    .disabled(!navModel.canGoBack)
+        ZStack(alignment: .topTrailing) {
+            Color(red: 0.05, green: 0.06, blue: 0.09)
+                .ignoresSafeArea()
 
-                    Button {
-                        coordinator.webView?.goForward()
-                    } label: {
-                        Image(systemName: "chevron.forward")
-                            .frame(width: 28, height: 28)
-                    }
-                    .disabled(!navModel.canGoForward)
-
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass")
-                            .foregroundStyle(.secondary)
-                            .font(.footnote)
-                        TextField("Nhập link hoặc tìm video...", text: $urlInput)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .keyboardType(.webSearch)
-                            .submitLabel(.go)
-                            .focused($isUrlFocused)
-                            .onSubmit {
-                                loadInput()
-                            }
-                        if !urlInput.isEmpty && isUrlFocused {
-                            Button {
-                                urlInput = ""
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(Color(.secondarySystemBackground))
-                    .clipShape(Capsule())
-
-                    Button {
-                        coordinator.webView?.reload()
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .frame(width: 28, height: 28)
-                    }
-
-                    Menu {
-                        Button {
-                            coordinator.addBookmark(title: navModel.pageTitle, url: navModel.currentURLString)
-                        } label: {
-                            Label("Lưu dấu trang này", systemImage: "bookmark.fill")
-                        }
-
-                        Button {
-                            coordinator.desktopMode.toggle()
-                            applyDesktopModeAndReload()
-                        } label: {
-                            Label(
-                                coordinator.desktopMode ? "Về giao diện Di động" : "Chế độ Máy tính (Desktop)",
-                                systemImage: "desktopcomputer"
-                            )
-                        }
-
-                        Button {
-                            onOpenSleepTimer()
-                        } label: {
-                            Label("Hẹn giờ tắt phát", systemImage: "timer")
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                            .frame(width: 28, height: 28)
-                    }
+            VStack(spacing: 0) {
+                if !coordinator.isFullscreen {
+                    browserHeader
                 }
 
-                // Thanh chip phát nền + dấu trang nhanh
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        Button {
-                            coordinator.backgroundPlayEnabled.toggle()
-                            coordinator.showToast(
-                                coordinator.backgroundPlayEnabled
-                                    ? "Đã BẬT phát nền khi tắt màn hình"
-                                    : "Đã TẮT chế độ phát nền"
-                            )
-                        } label: {
-                            Label(
-                                coordinator.backgroundPlayEnabled ? "Tắt màn hình: BẬT" : "Tắt màn hình: TẮT",
-                                systemImage: "headphones"
-                            )
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(coordinator.backgroundPlayEnabled ? Color.accentColor : Color(.secondarySystemBackground))
-                            .foregroundStyle(coordinator.backgroundPlayEnabled ? Color.white : Color.primary)
-                            .clipShape(Capsule())
-                        }
-
-                        if coordinator.sleepTimerRemainingSec > 0 {
-                            Button(action: onOpenSleepTimer) {
-                                Label(
-                                    BrowserURLHelper.formatDuration(Double(coordinator.sleepTimerRemainingSec)),
-                                    systemImage: "timer"
-                                )
-                                .font(.caption.weight(.medium))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(Color.orange.opacity(0.18))
-                                .foregroundStyle(.orange)
-                                .clipShape(Capsule())
-                            }
-                        }
-
-                        ForEach(coordinator.bookmarks.prefix(6)) { bm in
-                            Button {
-                                if let url = URL(string: bm.url) {
-                                    urlInput = bm.url
-                                    coordinator.webView?.load(URLRequest(url: url))
-                                }
-                            } label: {
-                                Text(bm.title)
-                                    .font(.caption)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    .background(Color(.secondarySystemBackground))
-                                    .foregroundStyle(.primary)
-                                    .clipShape(Capsule())
-                            }
-                        }
+                if navModel.progress > 0.0 && navModel.progress < 1.0 {
+                    GeometryReader { geo in
+                        Rectangle()
+                            .fill(brandGradient)
+                            .frame(width: geo.size.width * CGFloat(navModel.progress), height: 2.5)
                     }
+                    .frame(height: 2.5)
                 }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(.bar)
 
-            if navModel.progress > 0.0 && navModel.progress < 1.0 {
-                ProgressView(value: navModel.progress)
-                    .progressViewStyle(.linear)
+                BackgroundWKWebView(
+                    coordinator: coordinator,
+                    navModel: navModel,
+                    initialURL: URL(string: navModel.currentURLString) ?? URL(string: "https://m.youtube.com")!
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .ignoresSafeArea(edges: coordinator.isFullscreen ? .all : [])
             }
 
-            BackgroundWKWebView(
-                coordinator: coordinator,
-                navModel: navModel,
-                initialURL: URL(string: navModel.currentURLString) ?? URL(string: "https://m.youtube.com")!
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Thanh nổi gọn nhẹ trong chế độ Toàn màn hình (Fullscreen Theater)
+            if coordinator.isFullscreen {
+                fullscreenFloatingControls
+                    .padding(.top, 10)
+                    .padding(.trailing, 12)
+            }
         }
         .onChange(of: navModel.currentURLString) { newValue in
             if !isUrlFocused {
@@ -190,7 +77,6 @@ struct WebBrowserView: View {
             }
         }
         .task {
-            // Theo dõi trạng thái video đang chạy trong WKWebView để cập nhật màn hình khóa
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 2_500_000_000)
                 if coordinator.backgroundPlayEnabled, let wv = coordinator.webView {
@@ -209,6 +95,318 @@ struct WebBrowserView: View {
         }
     }
 
+    private var browserHeader: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 6) {
+                Button {
+                    coordinator.webView?.goBack()
+                } label: {
+                    Image(systemName: "chevron.backward")
+                        .font(.system(size: 15, weight: .semibold))
+                        .frame(width: 30, height: 32)
+                        .foregroundStyle(navModel.canGoBack ? .white : .gray.opacity(0.45))
+                }
+                .disabled(!navModel.canGoBack)
+
+                Button {
+                    coordinator.webView?.goForward()
+                } label: {
+                    Image(systemName: "chevron.forward")
+                        .font(.system(size: 15, weight: .semibold))
+                        .frame(width: 30, height: 32)
+                        .foregroundStyle(navModel.canGoForward ? .white : .gray.opacity(0.45))
+                }
+                .disabled(!navModel.canGoForward)
+
+                // Thanh địa chỉ dạng viên thuốc kính mờ
+                HStack(spacing: 6) {
+                    Image(systemName: navModel.currentURLString.hasPrefix("https") ? "lock.fill" : "magnifyingglass")
+                        .font(.caption2)
+                        .foregroundStyle(navModel.currentURLString.hasPrefix("https") ? Color.green : Color.secondary)
+
+                    TextField("Nhập link hoặc tìm kiếm...", text: $urlInput)
+                        .font(.subheadline)
+                        .foregroundStyle(.white)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.webSearch)
+                        .submitLabel(.go)
+                        .focused($isUrlFocused)
+                        .onSubmit { loadInput() }
+
+                    if !urlInput.isEmpty && isUrlFocused {
+                        Button {
+                            urlInput = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(Color.white.opacity(0.10))
+                .overlay(
+                    Capsule().stroke(Color.white.opacity(0.12), lineWidth: 1)
+                )
+                .clipShape(Capsule())
+
+                Button {
+                    coordinator.webView?.reload()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 14, weight: .semibold))
+                        .frame(width: 30, height: 32)
+                        .foregroundStyle(.white)
+                }
+
+                Menu {
+                    Button {
+                        enterVideoNativeFullscreen()
+                    } label: {
+                        Label("Phóng to video gốc iOS", systemImage: "viewfinder")
+                    }
+
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            coordinator.isFullscreen = true
+                        }
+                    } label: {
+                        Label("Toàn màn hình trình duyệt", systemImage: "arrow.up.left.and.arrow.down.right")
+                    }
+
+                    Button {
+                        orientation.toggleLandscape()
+                    } label: {
+                        Label(
+                            orientation.isLandscapeLocked ? "Xoay dọc màn hình" : "Xoay ngang màn hình",
+                            systemImage: "rotate.right"
+                        )
+                    }
+
+                    Divider()
+
+                    Button {
+                        coordinator.addBookmark(title: navModel.pageTitle, url: navModel.currentURLString)
+                    } label: {
+                        Label("Lưu dấu trang này", systemImage: "bookmark.fill")
+                    }
+
+                    Button {
+                        coordinator.desktopMode.toggle()
+                        applyDesktopModeAndReload()
+                    } label: {
+                        Label(
+                            coordinator.desktopMode ? "Về giao diện Di động" : "Chế độ Máy tính (Desktop)",
+                            systemImage: "desktopcomputer"
+                        )
+                    }
+
+                    Button(action: onOpenSleepTimer) {
+                        Label("Hẹn giờ tắt phát", systemImage: "timer")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle.fill")
+                        .font(.system(size: 19))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .frame(width: 30, height: 32)
+                }
+            }
+
+            // Hàng chip điều khiển nhanh đẹp mắt: Tắt màn hình, Chặn QC, Fullscreen, Xoay ngang, Dấu trang
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 7) {
+                    // Phát nền tắt màn hình
+                    Button {
+                        coordinator.backgroundPlayEnabled.toggle()
+                        coordinator.showToast(
+                            coordinator.backgroundPlayEnabled
+                                ? "Đã BẬT phát nền khi tắt màn hình"
+                                : "Đã TẮT chế độ phát nền"
+                        )
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "headphones")
+                            Text(coordinator.backgroundPlayEnabled ? "Tắt MH: BẬT" : "Tắt MH: TẮT")
+                        }
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(
+                            coordinator.backgroundPlayEnabled
+                                ? AnyShapeStyle(brandGradient)
+                                : AnyShapeStyle(Color.white.opacity(0.10))
+                        )
+                        .foregroundStyle(.white)
+                        .clipShape(Capsule())
+                    }
+
+                    // Chặn quảng cáo YouTube & Web
+                    Button {
+                        coordinator.adBlockEnabled.toggle()
+                        coordinator.showToast(
+                            coordinator.adBlockEnabled
+                                ? "Đã BẬT chặn quảng cáo YouTube"
+                                : "Đã TẮT chặn quảng cáo"
+                        )
+                        coordinator.webView?.reload()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: coordinator.adBlockEnabled ? "shield.checkered" : "shield.slash")
+                            Text(coordinator.adBlockEnabled ? "Chặn QC" : "QC: Tắt")
+                        }
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(
+                            coordinator.adBlockEnabled
+                                ? Color(red: 0.06, green: 0.65, blue: 0.48)
+                                : Color.white.opacity(0.10)
+                        )
+                        .foregroundStyle(.white)
+                        .clipShape(Capsule())
+                    }
+
+                    // Nút Toàn màn hình 1 chạm
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            coordinator.isFullscreen = true
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            Text("Full")
+                        }
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Color.white.opacity(0.12))
+                        .foregroundStyle(.white)
+                        .clipShape(Capsule())
+                    }
+
+                    // Nút Xoay ngang 1 chạm
+                    Button {
+                        orientation.toggleLandscape()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: orientation.isLandscapeLocked ? "iphone" : "iphone.landscape")
+                            Text(orientation.isLandscapeLocked ? "Dọc" : "Xoay ngang")
+                        }
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(
+                            orientation.isLandscapeLocked
+                                ? Color.blue
+                                : Color.white.opacity(0.12)
+                        )
+                        .foregroundStyle(.white)
+                        .clipShape(Capsule())
+                    }
+
+                    if coordinator.sleepTimerRemainingSec > 0 {
+                        Button(action: onOpenSleepTimer) {
+                            HStack(spacing: 4) {
+                                Image(systemName: "timer")
+                                Text(BrowserURLHelper.formatDuration(Double(coordinator.sleepTimerRemainingSec)))
+                            }
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(Color.orange.opacity(0.25))
+                            .foregroundStyle(.orange)
+                            .clipShape(Capsule())
+                        }
+                    }
+
+                    ForEach(coordinator.bookmarks.prefix(5)) { bm in
+                        Button {
+                            if let url = URL(string: bm.url) {
+                                urlInput = bm.url
+                                coordinator.webView?.load(URLRequest(url: url))
+                            }
+                        } label: {
+                            Text(bm.title)
+                                .font(.caption.weight(.medium))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(Color.white.opacity(0.08))
+                                .foregroundStyle(.white.opacity(0.9))
+                                .clipShape(Capsule())
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.top, 6)
+        .padding(.bottom, 8)
+        .background(Color(red: 0.08, green: 0.09, blue: 0.14))
+    }
+
+    private var fullscreenFloatingControls: some View {
+        HStack(spacing: 8) {
+            if showFullscreenControls {
+                Button {
+                    enterVideoNativeFullscreen()
+                } label: {
+                    Image(systemName: "viewfinder")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 34, height: 34)
+                        .background(Color.black.opacity(0.62))
+                        .clipShape(Circle())
+                }
+
+                Button {
+                    orientation.toggleLandscape()
+                } label: {
+                    Image(systemName: orientation.isLandscapeLocked ? "iphone" : "iphone.landscape")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 34, height: 34)
+                        .background(Color.black.opacity(0.62))
+                        .clipShape(Circle())
+                }
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        coordinator.isFullscreen = false
+                    }
+                    if orientation.isLandscapeLocked {
+                        orientation.unlockToPortrait()
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.down.right.and.arrow.up.left")
+                        Text("Thoát")
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .frame(height: 34)
+                    .background(Color.black.opacity(0.68))
+                    .clipShape(Capsule())
+                }
+            }
+
+            Button {
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    showFullscreenControls.toggle()
+                }
+            } label: {
+                Image(systemName: showFullscreenControls ? "chevron.right" : "ellipsis")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .frame(width: 30, height: 30)
+                    .background(Color.black.opacity(0.45))
+                    .clipShape(Circle())
+            }
+        }
+    }
+
     private func loadInput() {
         let url = BrowserURLHelper.normalizeURL(urlInput)
         urlInput = url.absoluteString
@@ -221,6 +419,18 @@ struct WebBrowserView: View {
         wv.customUserAgent = coordinator.desktopMode ? desktopSafariUA : nil
         wv.reload()
     }
+
+    private func enterVideoNativeFullscreen() {
+        coordinator.webView?.evaluateJavaScript("window.__bgEnterVideoFullscreen && window.__bgEnterVideoFullscreen();") { res, _ in
+            let ok = (res as? Bool) == true
+            if !ok {
+                Task { @MainActor in
+                    withAnimation { coordinator.isFullscreen = true }
+                    orientation.lockLandscape()
+                }
+            }
+        }
+    }
 }
 
 private struct BackgroundWKWebView: UIViewRepresentable {
@@ -229,12 +439,13 @@ private struct BackgroundWKWebView: UIViewRepresentable {
     let initialURL: URL
 
     func makeCoordinator() -> Delegate {
-        Delegate(navModel: navModel)
+        Delegate(navModel: navModel, playbackCoordinator: coordinator)
     }
 
     func makeUIView(context: Context) -> WKWebView {
         if let existing = coordinator.webView {
             existing.navigationDelegate = context.coordinator
+            existing.uiDelegate = context.coordinator
             return existing
         }
 
@@ -244,16 +455,36 @@ private struct BackgroundWKWebView: UIViewRepresentable {
         config.allowsAirPlayForMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
 
-        let userScript = WKUserScript(
+        // 1. Script giữ phát nền khi khóa màn hình
+        let keepAliveScript = WKUserScript(
             source: BrowserURLHelper.backgroundKeepAliveScript,
             injectionTime: .atDocumentStart,
             forMainFrameOnly: false
         )
-        config.userContentController.addUserScript(userScript)
+        config.userContentController.addUserScript(keepAliveScript)
+
+        // 2. Script chặn & tự động bỏ qua quảng cáo YouTube + fullscreen native
+        let adScript = WKUserScript(
+            source: AdBlockerEngine.adSkipperAndFullscreenScript,
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: false
+        )
+        config.userContentController.addUserScript(adScript)
+
+        // 3. Bộ lọc mạng WebKit Content Blocker native
+        AdBlockerEngine.shared.applyContentRules(
+            to: config.userContentController,
+            enabled: coordinator.adBlockEnabled
+        )
 
         let webView = WKWebView(frame: .zero, configuration: config)
+        webView.isOpaque = false
+        webView.backgroundColor = UIColor(red: 0.05, green: 0.06, blue: 0.09, alpha: 1.0)
+        webView.scrollView.backgroundColor = UIColor(red: 0.05, green: 0.06, blue: 0.09, alpha: 1.0)
         webView.allowsBackForwardNavigationGestures = true
         webView.navigationDelegate = context.coordinator
+        webView.uiDelegate = context.coordinator
+
         if coordinator.desktopMode {
             webView.customUserAgent = desktopSafariUA
         }
@@ -271,16 +502,18 @@ private struct BackgroundWKWebView: UIViewRepresentable {
         }
     }
 
-    final class Delegate: NSObject, WKNavigationDelegate {
+    final class Delegate: NSObject, WKNavigationDelegate, WKUIDelegate {
         private let navModel: BrowserNavModel
+        private weak var playbackCoordinator: PlaybackCoordinator?
         private var progressObs: NSKeyValueObservation?
         private var titleObs: NSKeyValueObservation?
         private var urlObs: NSKeyValueObservation?
         private var backObs: NSKeyValueObservation?
         private var fwdObs: NSKeyValueObservation?
 
-        init(navModel: BrowserNavModel) {
+        init(navModel: BrowserNavModel, playbackCoordinator: PlaybackCoordinator) {
             self.navModel = navModel
+            self.playbackCoordinator = playbackCoordinator
         }
 
         func observe(webView: WKWebView) {
@@ -306,7 +539,28 @@ private struct BackgroundWKWebView: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            let adEnabled = playbackCoordinator?.adBlockEnabled ?? true
             webView.evaluateJavaScript(BrowserURLHelper.backgroundKeepAliveScript, completionHandler: nil)
+            webView.evaluateJavaScript(AdBlockerEngine.adSkipperAndFullscreenScript, completionHandler: nil)
+            webView.evaluateJavaScript("window.__playBgAdBlockEnabled = \(adEnabled ? "true" : "false");", completionHandler: nil)
+        }
+
+        // Chặn popup quảng cáo mở tab mới; link hợp lệ thì mở ngay trong tab hiện tại
+        func webView(
+            _ webView: WKWebView,
+            createWebViewWith configuration: WKWebViewConfiguration,
+            for navigationAction: WKNavigationAction,
+            windowFeatures: WKWindowFeatures
+        ) -> WKWebView? {
+            if navigationAction.targetFrame == nil, let url = navigationAction.request.url {
+                let host = (url.host ?? "").lowercased()
+                let adHosts = ["doubleclick.net", "googlesyndication.com", "googleadservices.com", "popads.net", "adservice.google"]
+                if adHosts.contains(where: { host.contains($0) }) {
+                    return nil
+                }
+                webView.load(navigationAction.request)
+            }
+            return nil
         }
     }
 }

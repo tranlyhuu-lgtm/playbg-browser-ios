@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct PlayBgBrowserApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
@@ -11,6 +12,7 @@ struct PlayBgBrowserApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
+                .preferredColorScheme(.dark)
         }
         .onChange(of: scenePhase) { newPhase in
             switch newPhase {
