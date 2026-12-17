@@ -1,0 +1,55 @@
+name: Build iOS IPA (PlayBg Browser)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-ios:
+    name: Build Unsigned iOS IPA on macOS
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: |
+          xcodebuild -version
+          xcrun --version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build iOS Release (unsigned ARM64)
+        run: |
+          xcodebuild \
+            -project PlayBgBrowser.xcodeproj \
+            -scheme PlayBgBrowser \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            clean build
+
+      - name: Package .ipa artifact
+        run: |
+          mkdir -p build/ipa/Payload
+          cp -R build/DerivedData/Build/Products/Release-iphoneos/PlayBgBrowser.app build/ipa/Payload/
+          cd build/ipa
+          zip -r ../PlayBgBrowser-unsigned.ipa Payload
+          ls -lh ../PlayBgBrowser-unsigned.ipa
+
+      - name: Upload PlayBgBrowser-unsigned.ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: PlayBgBrowser-iOS-IPA
+          path: build/PlayBgBrowser-unsigned.ipa
+          retention-days: 30
