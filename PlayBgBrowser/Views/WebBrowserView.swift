@@ -15,9 +15,11 @@ final class BrowserNavModel: ObservableObject {
 struct WebBrowserView: View {
     @ObservedObject var coordinator: PlaybackCoordinator
     @ObservedObject var orientation = OrientationManager.shared
+    @ObservedObject var downloadManager = VideoDownloadManager.shared
     @ObservedObject var navModel: BrowserNavModel
     @Binding var pendingURL: URL?
     let onOpenSleepTimer: () -> Void
+    let onOpenDownloadSheet: () -> Void
 
     @State private var urlInput: String = "https://m.youtube.com"
     @State private var showFullscreenControls: Bool = true
@@ -57,6 +59,38 @@ struct WebBrowserView: View {
                 .ignoresSafeArea(edges: coordinator.isFullscreen ? .all : [])
             }
 
+            // Nút nổi Tải xuống 1 chạm tự hiện khi phát hiện video trên trang
+            if !coordinator.isFullscreen && (!downloadManager.detectedOptions.isEmpty || downloadManager.activeDownloadCount > 0) {
+                VStack {
+                    Spacer()
+                    HStack {
+                        Spacer()
+                        Button(action: onOpenDownloadSheet) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "arrow.down.circle.fill")
+                                    .font(.system(size: 16, weight: .bold))
+                                Text(
+                                    downloadManager.activeDownloadCount > 0
+                                        ? "Đang tải (\(downloadManager.activeDownloadCount))"
+                                        : "Tải 1 chạm (\(downloadManager.detectedOptions.count))"
+                                )
+                                .font(.caption.weight(.bold))
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .background(brandGradient)
+                            .overlay(Capsule().stroke(Color.white.opacity(0.28), lineWidth: 1))
+                            .clipShape(Capsule())
+                            .shadow(color: .black.opacity(0.42), radius: 8, y: 4)
+                        }
+                        .padding(.trailing, 14)
+                        .padding(.bottom, 16)
+                    }
+                }
+                .transition(.scale.combined(with: .opacity))
+            }
+
             // Thanh nổi gọn nhẹ trong chế độ Toàn màn hình (Fullscreen Theater)
             if coordinator.isFullscreen {
                 fullscreenFloatingControls
@@ -68,6 +102,10 @@ struct WebBrowserView: View {
             if !isUrlFocused {
                 urlInput = newValue
             }
+            downloadManager.onPageNavigated(url: newValue, title: navModel.pageTitle)
+        }
+        .onChange(of: navModel.pageTitle) { newTitle in
+            downloadManager.onPageNavigated(url: navModel.currentURLString, title: newTitle)
         }
         .onChange(of: pendingURL) { target in
             if let url = target {
@@ -263,6 +301,30 @@ struct WebBrowserView: View {
                             coordinator.adBlockEnabled
                                 ? Color(red: 0.06, green: 0.65, blue: 0.48)
                                 : Color.white.opacity(0.10)
+                        )
+                        .foregroundStyle(.white)
+                        .clipShape(Capsule())
+                    }
+
+                    // Nút Tải video 1 chạm trên thanh công cụ
+                    Button(action: onOpenDownloadSheet) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.down.to.line")
+                            Text(
+                                downloadManager.activeDownloadCount > 0
+                                    ? "Đang tải (\(downloadManager.activeDownloadCount))"
+                                    : (!downloadManager.detectedOptions.isEmpty
+                                        ? "Tải (\(downloadManager.detectedOptions.count))"
+                                        : "Tải video")
+                            )
+                        }
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(
+                            (!downloadManager.detectedOptions.isEmpty || downloadManager.activeDownloadCount > 0)
+                                ? AnyShapeStyle(brandGradient)
+                                : AnyShapeStyle(Color.white.opacity(0.12))
                         )
                         .foregroundStyle(.white)
                         .clipShape(Capsule())
@@ -498,6 +560,15 @@ private struct BackgroundWKWebView: UIViewRepresentable {
         )
         config.userContentController.addUserScript(adScript)
 
+        // 2b. Script tự phát hiện video/HLS/YouTube & bridge gửi về VideoDownloadManager
+        let snifferScript = WKUserScript(
+            source: VideoSnifferEngine.snifferScript,
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: false
+        )
+        config.userContentController.addUserScript(snifferScript)
+        config.userContentController.add(WeakScriptMessageHandler(target: context.coordinator), name: "playBgSniffer")
+
         // 3. Bộ lọc mạng WebKit Content Blocker native
         AdBlockerEngine.shared.applyContentRules(
             to: config.userContentController,
@@ -529,7 +600,7 @@ private struct BackgroundWKWebView: UIViewRepresentable {
         }
     }
 
-    final class Delegate: NSObject, WKNavigationDelegate, WKUIDelegate {
+    final class Delegate: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         private let navModel: BrowserNavModel
         private weak var playbackCoordinator: PlaybackCoordinator?
         private var progressObs: NSKeyValueObservation?
@@ -579,7 +650,21 @@ private struct BackgroundWKWebView: UIViewRepresentable {
             let adEnabled = playbackCoordinator?.adBlockEnabled ?? true
             webView.evaluateJavaScript(BrowserURLHelper.backgroundKeepAliveScript, completionHandler: nil)
             webView.evaluateJavaScript(AdBlockerEngine.adSkipperAndFullscreenScript, completionHandler: nil)
+            webView.evaluateJavaScript(VideoSnifferEngine.snifferScript, completionHandler: nil)
             webView.evaluateJavaScript("window.__playBgAdBlockEnabled = \(adEnabled ? "true" : "false");", completionHandler: nil)
+            if let u = webView.url?.absoluteString {
+                Task { @MainActor in
+                    VideoDownloadManager.shared.onPageNavigated(url: u, title: webView.title ?? "")
+                }
+            }
+        }
+
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard message.name == "playBgSniffer",
+                  let payload = message.body as? [String: Any] else { return }
+            Task { @MainActor in
+                VideoDownloadManager.shared.handleJsMessage(payload)
+            }
         }
 
         // Chặn popup quảng cáo mở tab mới; link hợp lệ thì mở ngay trong tab hiện tại
@@ -599,5 +684,17 @@ private struct BackgroundWKWebView: UIViewRepresentable {
             }
             return nil
         }
+    }
+}
+
+private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
+    private weak var target: WKScriptMessageHandler?
+
+    init(target: WKScriptMessageHandler) {
+        self.target = target
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        target?.userContentController(userContentController, didReceive: message)
     }
 }

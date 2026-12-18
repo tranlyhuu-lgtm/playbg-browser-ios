@@ -23,6 +23,7 @@ private struct ImportedMovie: Transferable {
 struct OfflinePlayerView: View {
     @ObservedObject var coordinator: PlaybackCoordinator
     @ObservedObject var orientation = OrientationManager.shared
+    @ObservedObject var downloadManager = VideoDownloadManager.shared
     let onOpenSleepTimer: () -> Void
 
     @State private var searchText: String = ""
@@ -159,6 +160,34 @@ struct OfflinePlayerView: View {
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 8)
                             }
+                        }
+
+                        // Hiển thị tiến trình đang tải ngay đầu tab Video Offline
+                        if !downloadManager.tasks.isEmpty {
+                            VStack(spacing: 6) {
+                                ForEach(downloadManager.tasks.prefix(2)) { task in
+                                    DownloadTaskCardView(
+                                        task: task,
+                                        onCancel: { downloadManager.cancelDownload(taskId: task.id) },
+                                        onRetry: {
+                                            if let opt = task.retryOption {
+                                                downloadManager.startDownload(option: opt)
+                                            }
+                                        },
+                                        onPlay: {
+                                            if let url = task.savedFileURL {
+                                                coordinator.playWithAVPlayer(
+                                                    url: url,
+                                                    title: task.title,
+                                                    subtitle: "Đã tải • \(task.qualityLabel)"
+                                                )
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.top, 6)
                         }
 
                         // Nút nhập video hiện đại

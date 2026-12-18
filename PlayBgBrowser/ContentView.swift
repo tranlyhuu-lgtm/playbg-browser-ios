@@ -7,6 +7,7 @@ struct ContentView: View {
     @State private var selectedTab: Int = 0
     @State private var pendingBrowserURL: URL?
     @State private var showSleepSheet: Bool = false
+    @State private var showDownloadSheet: Bool = false
 
     private let accentRose = Color(red: 0.96, green: 0.26, blue: 0.44)
 
@@ -17,7 +18,8 @@ struct ContentView: View {
                     coordinator: coordinator,
                     navModel: browserNav,
                     pendingURL: $pendingBrowserURL,
-                    onOpenSleepTimer: { showSleepSheet = true }
+                    onOpenSleepTimer: { showSleepSheet = true },
+                    onOpenDownloadSheet: { showDownloadSheet = true }
                 )
                 .toolbar(coordinator.isFullscreen ? .hidden : .visible, for: .tabBar)
                 .tabItem {
@@ -75,6 +77,25 @@ struct ContentView: View {
         }
         .statusBarHidden(coordinator.isFullscreen)
         .animation(.easeInOut(duration: 0.2), value: coordinator.toastMessage)
+        .sheet(isPresented: $showDownloadSheet) {
+            VideoDownloadSheetView(
+                onRescan: {
+                    VideoDownloadManager.shared.rescanCurrentPage(webView: coordinator.webView)
+                },
+                onPlayDownloaded: { task in
+                    if let fileURL = task.savedFileURL {
+                        coordinator.playWithAVPlayer(
+                            url: fileURL,
+                            title: task.title,
+                            subtitle: "Đã tải • \(task.qualityLabel)"
+                        )
+                        selectedTab = 1
+                    }
+                }
+            )
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
         .confirmationDialog("Hẹn giờ tự tắt phát", isPresented: $showSleepSheet, titleVisibility: .visible) {
             Button("Sau 15 phút") { coordinator.startSleepTimer(minutes: 15) }
             Button("Sau 30 phút") { coordinator.startSleepTimer(minutes: 30) }
