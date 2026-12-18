@@ -39,6 +39,15 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             clean build
 
+      - name: Verify Info.plist inside built app
+        run: |
+          PLIST="build/DerivedData/Build/Products/Release-iphoneos/PlayBgBrowser.app/Info.plist"
+          plutil -p "$PLIST"
+          /usr/libexec/PlistBuddy -c "Print :UIBackgroundModes:0" "$PLIST" | grep -q "^audio$"
+          /usr/libexec/PlistBuddy -c "Print :UILaunchScreen" "$PLIST" >/dev/null
+          /usr/libexec/PlistBuddy -c "Print :UISupportedInterfaceOrientations:0" "$PLIST" >/dev/null
+          echo "✅ Info.plist verified (UIBackgroundModes=audio, UILaunchScreen, Orientations present)"
+
       - name: Package .ipa artifact
         run: |
           mkdir -p build/ipa/Payload

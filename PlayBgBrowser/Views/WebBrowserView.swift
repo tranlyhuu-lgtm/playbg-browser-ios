@@ -417,6 +417,25 @@ struct WebBrowserView: View {
     private func applyDesktopModeAndReload() {
         guard let wv = coordinator.webView else { return }
         wv.customUserAgent = coordinator.desktopMode ? desktopSafariUA : nil
+        wv.configuration.defaultWebpagePreferences.preferredContentMode = coordinator.desktopMode ? .desktop : .mobile
+
+        if let currentURL = wv.url,
+           var components = URLComponents(url: currentURL, resolvingAgainstBaseURL: false),
+           let host = components.host?.lowercased() {
+            if !coordinator.desktopMode && host == "www.youtube.com" {
+                components.host = "m.youtube.com"
+                if let mobileURL = components.url {
+                    wv.load(URLRequest(url: mobileURL))
+                    return
+                }
+            } else if coordinator.desktopMode && host == "m.youtube.com" {
+                components.host = "www.youtube.com"
+                if let desktopURL = components.url {
+                    wv.load(URLRequest(url: desktopURL))
+                    return
+                }
+            }
+        }
         wv.reload()
     }
 
@@ -450,6 +469,7 @@ private struct BackgroundWKWebView: UIViewRepresentable {
         }
 
         let config = WKWebViewConfiguration()
+        config.defaultWebpagePreferences.preferredContentMode = coordinator.desktopMode ? .desktop : .mobile
         config.allowsInlineMediaPlayback = true
         config.allowsPictureInPictureMediaPlayback = true
         config.allowsAirPlayForMediaPlayback = true
@@ -536,6 +556,16 @@ private struct BackgroundWKWebView: UIViewRepresentable {
             fwdObs = webView.observe(\.canGoForward, options: [.new]) { [weak self] wv, _ in
                 DispatchQueue.main.async { self?.navModel.canGoForward = wv.canGoForward }
             }
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            decidePolicyFor navigationAction: WKNavigationAction,
+            preferences: WKWebpagePreferences,
+            decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void
+        ) {
+            preferences.preferredContentMode = (playbackCoordinator?.desktopMode == true) ? .desktop : .mobile
+            decisionHandler(.allow, preferences)
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

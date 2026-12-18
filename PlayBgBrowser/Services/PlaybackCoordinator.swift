@@ -1,4 +1,5 @@
 import AVFoundation
+import AVKit
 import Combine
 import Foundation
 import MediaPlayer
@@ -6,7 +7,7 @@ import UIKit
 import WebKit
 
 @MainActor
-final class PlaybackCoordinator: ObservableObject {
+final class PlaybackCoordinator: NSObject, ObservableObject {
     static let shared = PlaybackCoordinator()
 
     @Published var source: PlaybackSource = .none
@@ -21,6 +22,12 @@ final class PlaybackCoordinator: ObservableObject {
     @Published var desktopMode: Bool = false {
         didSet {
             UserDefaults.standard.set(desktopMode, forKey: Keys.desktopMode)
+            if let wv = webView {
+                wv.customUserAgent = desktopMode
+                    ? "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15"
+                    : nil
+                wv.configuration.defaultWebpagePreferences.preferredContentMode = desktopMode ? .desktop : .mobile
+            }
         }
     }
     @Published var adBlockEnabled: Bool = true {
@@ -49,14 +56,19 @@ final class PlaybackCoordinator: ObservableObject {
         let player = AVPlayer()
         player.automaticallyWaitsToMinimizeStalling = true
         player.preventsDisplaySleepDuringVideoPlayback = false
+        player.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
         return player
     }()
 
     weak var webView: WKWebView?
+    weak var activePlayerViewController: AVPlayerViewController?
+    var isPictureInPictureActive: Bool = false
 
+    private var shouldResumeAVPlayerInBackground: Bool = false
     private var sleepTimerTask: Task<Void, Never>?
     private var playerRateObserver: NSKeyValueObservation?
     private var endObserver: NSObjectProtocol?
+    private var lifecycleObservers: [NSObjectProtocol] = []
 
     private enum Keys {
         static let backgroundPlay = "playbg_enabled"
@@ -65,7 +77,8 @@ final class PlaybackCoordinator: ObservableObject {
         static let bookmarks = "playbg_bookmarks"
     }
 
-    private init() {
+    private override init() {
+        super.init()
         if UserDefaults.standard.object(forKey: Keys.backgroundPlay) != nil {
             backgroundPlayEnabled = UserDefaults.standard.bool(forKey: Keys.backgroundPlay)
         }
@@ -77,6 +90,7 @@ final class PlaybackCoordinator: ObservableObject {
         configureAudioSession()
         configureRemoteCommands()
         observePlayerState()
+        observeAppLifecycleAndInterruptions()
         refreshOfflineLibrary()
     }
 
@@ -85,11 +99,9 @@ final class PlaybackCoordinator: ObservableObject {
     func configureAudioSession() {
         let session = AVAudioSession.sharedInstance()
         do {
-            try session.setCategory(
-                .playback,
-                mode: .moviePlayback,
-                options: [.allowAirPlay, .allowBluetooth, .allowBluetoothA2DP]
-            )
+            // Với category .playback, iOS tự hỗ trợ AirPlay & Bluetooth A2DP.
+            // Không truyền .allowBluetooth / .allowAirPlay vì iOS trả lỗi OSStatus -50 khi dùng với .playback.
+            try session.setCategory(.playback, mode: .moviePlayback, options: [])
             try session.setActive(true)
         } catch {
             print("AVAudioSession setup error: \(error.localizedDescription)")
@@ -97,6 +109,7 @@ final class PlaybackCoordinator: ObservableObject {
     }
 
     private func configureRemoteCommands() {
+        UIApplication.shared.beginReceivingRemoteControlEvents()
         let center = MPRemoteCommandCenter.shared()
 
         center.playCommand.isEnabled = true
@@ -182,7 +195,80 @@ final class PlaybackCoordinator: ObservableObject {
 
     // MARK: - App Lifecycle (Background Video Keep-Alive)
 
+    private func observeAppLifecycleAndInterruptions() {
+        let nc = NotificationCenter.default
+
+        nc.addObserver(
+            self,
+            selector: #selector(onAppWillResignActive),
+            name: UIApplication.willResignActiveNotification,
+            object: nil
+        )
+        nc.addObserver(
+            self,
+            selector: #selector(onAppDidEnterBackground),
+            name: UIApplication.didEnterBackgroundNotification,
+            object: nil
+        )
+        nc.addObserver(
+            self,
+            selector: #selector(onAppWillEnterForeground),
+            name: UIApplication.willEnterForegroundNotification,
+            object: nil
+        )
+
+        let interruptObs = nc.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] notification in
+            Task { @MainActor [weak self] in
+                self?.handleAudioInterruption(notification)
+            }
+        }
+
+        lifecycleObservers = [interruptObs]
+    }
+
+    @objc private func onAppWillResignActive() {
+        if source == .avPlayer {
+            let activelyPlaying = (avPlayer.timeControlStatus == .playing || avPlayer.rate > 0)
+            if activelyPlaying {
+                shouldResumeAVPlayerInBackground = true
+            }
+        }
+    }
+
+    @objc private func onAppDidEnterBackground() {
+        handleDidEnterBackground()
+    }
+
+    @objc private func onAppWillEnterForeground() {
+        handleWillEnterForeground()
+    }
+
+    private func handleAudioInterruption(_ notification: Notification) {
+        guard let userInfo = notification.userInfo,
+              let typeValue = userInfo[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let type = AVAudioSession.InterruptionType(rawValue: typeValue) else {
+            return
+        }
+        if type == .ended,
+           let optionsValue = userInfo[AVAudioSessionInterruptionOptionKey] as? UInt {
+            let options = AVAudioSession.InterruptionOptions(rawValue: optionsValue)
+            if options.contains(.shouldResume) && backgroundPlayEnabled {
+                configureAudioSession()
+                if source == .avPlayer && shouldResumeAVPlayerInBackground {
+                    avPlayer.playImmediately(atRate: playbackSpeed)
+                } else if source == .browser {
+                    webView?.evaluateJavaScript("window.__bgResumeIfWasPlaying && window.__bgResumeIfWasPlaying();", completionHandler: nil)
+                }
+            }
+        }
+    }
+
     func handleDidEnterBackground() {
+        let wasAlreadyInBackground = isAppInBackground
         isAppInBackground = true
         if !backgroundPlayEnabled {
             pauseAll()
@@ -190,13 +276,54 @@ final class PlaybackCoordinator: ObservableObject {
         }
         configureAudioSession()
 
-        // Với WKWebView: thử khôi phục phát ngay sau khi vào nền nếu trang web vừa tự tạm dừng
-        if source == .browser {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
-                self?.webView?.evaluateJavaScript("window.__bgResumeIfWasPlaying && window.__bgResumeIfWasPlaying();", completionHandler: nil)
+        if source == .avPlayer {
+            let wantPlaying = shouldResumeAVPlayerInBackground ||
+                avPlayer.timeControlStatus == .playing ||
+                avPlayer.rate > 0 ||
+                isPlaying
+
+            if wantPlaying {
+                shouldResumeAVPlayerInBackground = true
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
-                self?.webView?.evaluateJavaScript("window.__bgResumeIfWasPlaying && window.__bgResumeIfWasPlaying();", completionHandler: nil)
+
+            // Tách player khỏi AVPlayerViewController ngay lập tức (đồng bộ) khi khóa màn hình
+            // để AVKit không tự tạm dừng âm thanh của video offline.
+            if !isPictureInPictureActive, let vc = activePlayerViewController, vc.player != nil {
+                vc.player = nil
+            }
+
+            if wantPlaying {
+                if avPlayer.timeControlStatus != .playing {
+                    avPlayer.playImmediately(atRate: playbackSpeed)
+                }
+                if !wasAlreadyInBackground {
+                    for delay in [0.15, 0.5] {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                            guard let self,
+                                  self.isAppInBackground,
+                                  self.backgroundPlayEnabled,
+                                  self.source == .avPlayer,
+                                  self.shouldResumeAVPlayerInBackground else { return }
+                            self.configureAudioSession()
+                            if !self.isPictureInPictureActive,
+                               let vc = self.activePlayerViewController,
+                               vc.player != nil {
+                                vc.player = nil
+                            }
+                            if self.avPlayer.timeControlStatus != .playing {
+                                self.avPlayer.playImmediately(atRate: self.playbackSpeed)
+                            }
+                            self.updateNowPlayingInfo()
+                        }
+                    }
+                }
+            }
+        } else if source == .browser && !wasAlreadyInBackground {
+            // Với WKWebView: thử khôi phục phát ngay sau khi vào nền nếu trang web vừa tự tạm dừng
+            for delay in [0.15, 0.45, 1.0] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                    self?.webView?.evaluateJavaScript("window.__bgResumeIfWasPlaying && window.__bgResumeIfWasPlaying();", completionHandler: nil)
+                }
             }
         }
         updateNowPlayingInfo()
@@ -204,6 +331,9 @@ final class PlaybackCoordinator: ObservableObject {
 
     func handleWillEnterForeground() {
         isAppInBackground = false
+        if let vc = activePlayerViewController, vc.player !== avPlayer {
+            vc.player = avPlayer
+        }
         updateNowPlayingInfo()
     }
 
@@ -218,9 +348,13 @@ final class PlaybackCoordinator: ObservableObject {
         source = .avPlayer
         currentTitle = title
         currentSubtitle = subtitle
+        shouldResumeAVPlayerInBackground = true
 
         let item = AVPlayerItem(url: url)
         avPlayer.replaceCurrentItem(with: item)
+        if !isAppInBackground, let vc = activePlayerViewController, vc.player !== avPlayer {
+            vc.player = avPlayer
+        }
         avPlayer.playImmediately(atRate: playbackSpeed)
         isPlaying = true
         updateNowPlayingInfo()
@@ -230,6 +364,7 @@ final class PlaybackCoordinator: ObservableObject {
         if source == .avPlayer && avPlayer.timeControlStatus == .playing {
             avPlayer.pause()
         }
+        shouldResumeAVPlayerInBackground = false
         configureAudioSession()
         source = .browser
         currentTitle = title.isEmpty ? "Trình duyệt Video" : title
@@ -243,10 +378,12 @@ final class PlaybackCoordinator: ObservableObject {
         switch source {
         case .avPlayer:
             if avPlayer.timeControlStatus == .playing {
+                shouldResumeAVPlayerInBackground = false
                 avPlayer.pause()
                 isPlaying = false
             } else {
                 configureAudioSession()
+                shouldResumeAVPlayerInBackground = true
                 avPlayer.playImmediately(atRate: playbackSpeed)
                 isPlaying = true
             }
@@ -271,6 +408,7 @@ final class PlaybackCoordinator: ObservableObject {
         configureAudioSession()
         switch source {
         case .avPlayer:
+            shouldResumeAVPlayerInBackground = true
             avPlayer.playImmediately(atRate: playbackSpeed)
             isPlaying = true
         case .browser:
@@ -283,6 +421,7 @@ final class PlaybackCoordinator: ObservableObject {
     }
 
     func pauseAll() {
+        shouldResumeAVPlayerInBackground = false
         avPlayer.pause()
         pauseWebViewOnly()
         isPlaying = false

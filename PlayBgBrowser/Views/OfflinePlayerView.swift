@@ -46,7 +46,7 @@ struct OfflinePlayerView: View {
             if coordinator.isFullscreen && coordinator.source == .avPlayer && coordinator.activeMediaURL != nil {
                 // Chế độ xem Video Offline Toàn màn hình 100%
                 BackgroundAVPlayerView(
-                    player: coordinator.avPlayer,
+                    coordinator: coordinator,
                     detachVideoLayer: coordinator.isAppInBackground && coordinator.backgroundPlayEnabled
                 )
                 .ignoresSafeArea()
@@ -87,7 +87,7 @@ struct OfflinePlayerView: View {
                                 audioOnlyBanner
                             } else {
                                 BackgroundAVPlayerView(
-                                    player: coordinator.avPlayer,
+                                    coordinator: coordinator,
                                     detachVideoLayer: coordinator.isAppInBackground && coordinator.backgroundPlayEnabled
                                 )
                                 .aspectRatio(16 / 9, contentMode: .fit)
@@ -98,6 +98,19 @@ struct OfflinePlayerView: View {
 
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 8) {
+                                    playerChip(
+                                        title: coordinator.backgroundPlayEnabled ? "Tắt MH: BẬT" : "Tắt MH: TẮT",
+                                        icon: "headphones",
+                                        active: coordinator.backgroundPlayEnabled
+                                    ) {
+                                        coordinator.backgroundPlayEnabled.toggle()
+                                        coordinator.showToast(
+                                            coordinator.backgroundPlayEnabled
+                                                ? "Đã BẬT phát nền khi tắt màn hình"
+                                                : "Đã TẮT phát nền"
+                                        )
+                                    }
+
                                     playerChip(
                                         title: "Full",
                                         icon: "arrow.up.left.and.arrow.down.right",
@@ -407,27 +420,77 @@ private struct OfflineThumbnailView: View {
 }
 
 private struct BackgroundAVPlayerView: UIViewControllerRepresentable {
-    let player: AVPlayer
+    let coordinator: PlaybackCoordinator
     let detachVideoLayer: Bool
+
+    func makeCoordinator() -> PiPDelegate {
+        PiPDelegate(playbackCoordinator: coordinator)
+    }
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller = AVPlayerViewController()
-        controller.player = player
+        controller.delegate = context.coordinator
         controller.allowsPictureInPicturePlayback = true
         controller.canStartPictureInPictureAutomaticallyFromInline = true
         controller.updatesNowPlayingInfoCenter = false
+        controller.player = detachVideoLayer ? nil : coordinator.avPlayer
+        coordinator.activePlayerViewController = controller
         return controller
     }
 
     func updateUIViewController(_ uiViewController: AVPlayerViewController, context: Context) {
-        if detachVideoLayer {
+        coordinator.activePlayerViewController = uiViewController
+        if detachVideoLayer && !coordinator.isPictureInPictureActive {
             if uiViewController.player != nil {
                 uiViewController.player = nil
             }
-        } else {
-            if uiViewController.player !== player {
-                uiViewController.player = player
+        } else if !detachVideoLayer {
+            if uiViewController.player !== coordinator.avPlayer {
+                uiViewController.player = coordinator.avPlayer
             }
+        }
+    }
+
+    static func dismantleUIViewController(_ uiViewController: AVPlayerViewController, coordinator: PiPDelegate) {
+        uiViewController.player = nil
+        if coordinator.playbackCoordinator?.activePlayerViewController === uiViewController {
+            coordinator.playbackCoordinator?.activePlayerViewController = nil
+        }
+    }
+
+    final class PiPDelegate: NSObject, AVPlayerViewControllerDelegate {
+        weak var playbackCoordinator: PlaybackCoordinator?
+
+        init(playbackCoordinator: PlaybackCoordinator) {
+            self.playbackCoordinator = playbackCoordinator
+        }
+
+        func playerViewControllerWillStartPictureInPicture(_ playerViewController: AVPlayerViewController) {
+            Task { @MainActor in
+                playbackCoordinator?.isPictureInPictureActive = true
+            }
+        }
+
+        func playerViewControllerDidStopPictureInPicture(_ playerViewController: AVPlayerViewController) {
+            Task { @MainActor in
+                playbackCoordinator?.isPictureInPictureActive = false
+            }
+        }
+
+        func playerViewController(
+            _ playerViewController: AVPlayerViewController,
+            failedToStartPictureInPictureWithError error: Error
+        ) {
+            Task { @MainActor in
+                playbackCoordinator?.isPictureInPictureActive = false
+            }
+        }
+
+        func playerViewController(
+            _ playerViewController: AVPlayerViewController,
+            restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void
+        ) {
+            completionHandler(true)
         }
     }
 }
