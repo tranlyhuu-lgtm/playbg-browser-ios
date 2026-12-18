@@ -483,7 +483,14 @@ private struct BackgroundWKWebView: UIViewRepresentable {
         )
         config.userContentController.addUserScript(keepAliveScript)
 
-        // 2. Script chặn & tự động bỏ qua quảng cáo YouTube + fullscreen native
+        // 2. Đồng bộ trạng thái bật/tắt chặn quảng cáo trước khi script chạy + chặn quảng cáo YouTube + fullscreen native
+        let adStateScript = WKUserScript(
+            source: "window.__playBgAdBlockEnabled = \(coordinator.adBlockEnabled ? "true" : "false");",
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: false
+        )
+        config.userContentController.addUserScript(adStateScript)
+
         let adScript = WKUserScript(
             source: AdBlockerEngine.adSkipperAndFullscreenScript,
             injectionTime: .atDocumentStart,

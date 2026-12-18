@@ -65,6 +65,7 @@ final class PlaybackCoordinator: NSObject, ObservableObject {
     var isPictureInPictureActive: Bool = false
 
     private var shouldResumeAVPlayerInBackground: Bool = false
+    private var isAudioSessionConfigured: Bool = false
     private var sleepTimerTask: Task<Void, Never>?
     private var playerRateObserver: NSKeyValueObservation?
     private var endObserver: NSObjectProtocol?
@@ -96,13 +97,19 @@ final class PlaybackCoordinator: NSObject, ObservableObject {
 
     // MARK: - Audio Session & Lock Screen Controls
 
-    func configureAudioSession() {
+    func configureAudioSession(force: Bool = false) {
         let session = AVAudioSession.sharedInstance()
         do {
             // Với category .playback, iOS tự hỗ trợ AirPlay & Bluetooth A2DP.
             // Không truyền .allowBluetooth / .allowAirPlay vì iOS trả lỗi OSStatus -50 khi dùng với .playback.
-            try session.setCategory(.playback, mode: .moviePlayback, options: [])
-            try session.setActive(true)
+            // Tránh gọi lặp lại setCategory/setActive khi đang phát WKWebView để không gây tự pause video.
+            if force || !isAudioSessionConfigured || session.category != .playback {
+                try session.setCategory(.playback, mode: .moviePlayback, options: [])
+                isAudioSessionConfigured = true
+            }
+            if force || source == .avPlayer {
+                try session.setActive(true)
+            }
         } catch {
             print("AVAudioSession setup error: \(error.localizedDescription)")
         }
@@ -257,7 +264,7 @@ final class PlaybackCoordinator: NSObject, ObservableObject {
            let optionsValue = userInfo[AVAudioSessionInterruptionOptionKey] as? UInt {
             let options = AVAudioSession.InterruptionOptions(rawValue: optionsValue)
             if options.contains(.shouldResume) && backgroundPlayEnabled {
-                configureAudioSession()
+                configureAudioSession(force: true)
                 if source == .avPlayer && shouldResumeAVPlayerInBackground {
                     avPlayer.playImmediately(atRate: playbackSpeed)
                 } else if source == .browser {
@@ -274,7 +281,7 @@ final class PlaybackCoordinator: NSObject, ObservableObject {
             pauseAll()
             return
         }
-        configureAudioSession()
+        configureAudioSession(force: true)
 
         if source == .avPlayer {
             let wantPlaying = shouldResumeAVPlayerInBackground ||
@@ -341,7 +348,7 @@ final class PlaybackCoordinator: NSObject, ObservableObject {
 
     func playWithAVPlayer(url: URL, title: String, subtitle: String) {
         pauseWebViewOnly()
-        configureAudioSession()
+        configureAudioSession(force: true)
 
         playerError = nil
         activeMediaURL = url
@@ -361,17 +368,31 @@ final class PlaybackCoordinator: NSObject, ObservableObject {
     }
 
     func notifyBrowserPlaying(title: String, urlString: String) {
+        let switchedToBrowser = (source != .browser)
         if source == .avPlayer && avPlayer.timeControlStatus == .playing {
             avPlayer.pause()
         }
         shouldResumeAVPlayerInBackground = false
-        configureAudioSession()
-        source = .browser
-        currentTitle = title.isEmpty ? "Trình duyệt Video" : title
+        if switchedToBrowser {
+            configureAudioSession()
+        }
+        let cleanTitle = title.isEmpty ? "Trình duyệt Video" : title
         let host = URL(string: urlString)?.host ?? "Online"
-        currentSubtitle = "Trình duyệt • \(host)"
+        let cleanSubtitle = "Trình duyệt • \(host)"
+
+        let metadataChanged = switchedToBrowser ||
+            currentTitle != cleanTitle ||
+            currentSubtitle != cleanSubtitle ||
+            !isPlaying
+
+        source = .browser
+        currentTitle = cleanTitle
+        currentSubtitle = cleanSubtitle
         isPlaying = true
-        updateNowPlayingInfo()
+
+        if metadataChanged {
+            updateNowPlayingInfo()
+        }
     }
 
     func togglePlayPause() {
