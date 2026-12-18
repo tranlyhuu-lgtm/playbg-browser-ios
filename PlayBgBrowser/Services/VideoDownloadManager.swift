@@ -1008,7 +1008,8 @@ final class VideoDownloadManager: ObservableObject {
 
     private func decryptAES128CBC(data: Data, key: Data, iv: Data) -> Data? {
         var outLength = 0
-        var outData = Data(count: data.count + kCCBlockSizeAES128)
+        let outCapacity = data.count + kCCBlockSizeAES128
+        var outData = Data(count: outCapacity)
         let status = outData.withUnsafeMutableBytes { outPtr in
             data.withUnsafeBytes { dataPtr in
                 key.withUnsafeBytes { keyPtr in
@@ -1023,7 +1024,7 @@ final class VideoDownloadManager: ObservableObject {
                             dataPtr.baseAddress,
                             data.count,
                             outPtr.baseAddress,
-                            outData.count,
+                            outCapacity,
                             &outLength
                         )
                     }
