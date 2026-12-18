@@ -131,7 +131,7 @@ struct StreamSettingsView: View {
                 }
 
                 Section("Mẹo xem YouTube & Tải video trên iPhone") {
-                    Text("• Bấm Phát video 1–2 giây trên trình duyệt → nút \"Tải 1 chạm\" sẽ tự hiện ở góc dưới phải để chọn tải Video (1080p/720p/480p/360p MP4) hoặc Nhạc thuần (M4A/MP3).\n• Video tải xong tự lưu trong tab Video Offline và thư mục PlayBg Browser của ứng dụng Tệp (Files).\n• Bấm chip \"Full\" hoặc \"Xoay ngang\" trên thanh Trình duyệt để xem toàn màn hình tràn viền ngay cả khi iPhone đang khóa xoay.\n• Phiên bản: PlayBg Browser v1.5.0 (build 5) • iOS.")
+                    Text("• Bấm Phát video 1–2 giây trên trình duyệt → nút \"Tải 1 chạm\" sẽ tự hiện ở góc dưới phải để chọn tải Video (1080p/720p/480p/360p MP4) hoặc Nhạc thuần (M4A/MP3).\n• Video tải xong tự lưu trong tab Video Offline và thư mục PlayBg Browser của ứng dụng Tệp (Files).\n• Bấm chip \"Full\" hoặc \"Xoay ngang\" trên thanh Trình duyệt để xem toàn màn hình tràn viền ngay cả khi iPhone đang khóa xoay.\n• Phiên bản: PlayBg Browser v1.5.1 (build 6) • iOS.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }

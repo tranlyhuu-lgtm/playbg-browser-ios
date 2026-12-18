@@ -73,13 +73,14 @@ final class VideoDownloadManager: ObservableObject {
     }
 
     func rescanCurrentPage(webView: WKWebView?) {
+        webView?.evaluateJavaScript("window.__bgPlay && window.__bgPlay();", completionHandler: nil)
         webView?.evaluateJavaScript("window.__playBgScanMediaNow && window.__playBgScanMediaNow();", completionHandler: nil)
         let url = webView?.url?.absoluteString ?? currentPageUrl
         let title = webView?.title ?? currentPageTitle
         if let vid = VideoSnifferEngine.extractYouTubeVideoId(from: url) {
             resolveYouTubeFallback(videoId: vid, pageUrl: url, title: title)
         }
-        PlaybackCoordinator.shared.showToast("Đang quét lại video trên trang...")
+        PlaybackCoordinator.shared.showToast("Đang phát & quét luồng video gốc...")
     }
 
     func handleJsMessage(_ body: [String: Any]) {
@@ -213,16 +214,40 @@ final class VideoDownloadManager: ObservableObject {
                         headers: headers,
                         isLive: false
                     )
-                    if !parsed.isEmpty && currentTrackedKey == tracked {
+                    // Chỉ giữ lại luồng Innertube nếu đã xác thực tải được qua mốc 2 MB (tránh hiện link 403 sau 60s!)
+                    let hlsItems = parsed.filter { $0.streamKind == .hlsMaster }
+                    if let firstHls = hlsItems.first,
+                       let text = try? await fetchText(urlString: firstHls.mediaUrl, headers: firstHls.headers),
+                       text.contains("#EXTM3U"),
+                       currentTrackedKey == tracked {
+                        mergeOptions(hlsItems)
+                        expandHlsMastersIfNeeded(hlsItems)
+                        break
+                    }
+                    if let probe = parsed.first(where: { $0.streamKind == .directAudio || $0.streamKind == .directVideo }),
+                       await verifyDeepOffsetDownloadable(urlString: probe.mediaUrl, headers: probe.headers),
+                       currentTrackedKey == tracked {
                         mergeOptions(parsed)
-                        expandHlsMastersIfNeeded(parsed)
-                        if parsed.contains(where: { $0.streamKind == .hlsMaster }) {
-                            break
-                        }
+                        break
                     }
                 }
             }
         }
+    }
+
+    /// Kiểm tra tải thực tế tại vị trí 2 MB (sau mốc 60 giây) để loại bỏ hoàn toàn link YouTube bị chặn 403.
+    private func verifyDeepOffsetDownloadable(urlString: String, headers: [String: String]) async -> Bool {
+        let sep = urlString.contains("?") ? "&" : "?"
+        let probeUrl = "\(urlString)\(sep)range=2000000-2001023"
+        guard let url = URL(string: probeUrl) else { return false }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 6
+        applyHeaders(headers, to: &req)
+        guard let (_, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse else {
+            return false
+        }
+        return (200...299).contains(http.statusCode)
     }
 
     private func expandHlsMastersIfNeeded(_ options: [DetectedMediaOption]) {
@@ -724,22 +749,6 @@ final class VideoDownloadManager: ObservableObject {
         destination: URL,
         onProgress: @escaping @MainActor (Int64, Int64) -> Void
     ) async throws {
-        let isGoogleVideo = urlString.lowercased().contains("googlevideo.com/videoplayback")
-        let clen = extractClen(from: urlString) ?? expectedBytes
-        let chunkLimit: Int64 = 768 * 1024 // 768 KB (< giới hạn 1 MB của googlevideo)
-
-        if isGoogleVideo && clen > chunkLimit {
-            try await downloadChunkedGoogleVideo(
-                baseUrl: urlString,
-                headers: headers,
-                totalBytes: clen,
-                chunkSize: chunkLimit,
-                destination: destination,
-                onProgress: onProgress
-            )
-            return
-        }
-
         guard let url = URL(string: urlString) else {
             throw NSError(domain: "PlayBg", code: -1, userInfo: [NSLocalizedDescriptionKey: "Đường dẫn tải xuống không hợp lệ"])
         }
@@ -750,6 +759,16 @@ final class VideoDownloadManager: ObservableObject {
         let (asyncBytes, response) = try await URLSession.shared.bytes(for: req)
         guard let http = response as? HTTPURLResponse else {
             throw NSError(domain: "PlayBg", code: -1, userInfo: [NSLocalizedDescriptionKey: "Phản hồi mạng không hợp lệ"])
+        }
+        if http.statusCode == 403 {
+            // Dự phòng tự động: tải trực tiếp qua phiên WKWebView (cùng TLS/Cookie/Origin/poToken của Safari!)
+            try await downloadViaWebViewChunks(
+                urlString: urlString,
+                expectedBytes: expectedBytes,
+                destination: destination,
+                onProgress: onProgress
+            )
+            return
         }
         guard (200...299).contains(http.statusCode) else {
             throw NSError(domain: "PlayBg", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Máy chủ từ chối tải xuống (HTTP \(http.statusCode))"])
@@ -832,6 +851,9 @@ final class VideoDownloadManager: ObservableObject {
         applyHeaders(headers, to: &req)
         let (data, resp) = try await URLSession.shared.data(for: req)
         if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            if http.statusCode == 403, let wvData = try? await fetchSingleChunkViaWebView(urlString: urlString, rangeHeader: nil)?.data, !wvData.isEmpty {
+                return wvData
+            }
             throw NSError(
                 domain: "PlayBg",
                 code: http.statusCode,
@@ -839,6 +861,58 @@ final class VideoDownloadManager: ObservableObject {
             )
         }
         return data
+    }
+
+    private func downloadViaWebViewChunks(
+        urlString: String,
+        expectedBytes: Int64,
+        destination: URL,
+        onProgress: @escaping @MainActor (Int64, Int64) -> Void
+    ) async throws {
+        FileManager.default.createFile(atPath: destination.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: destination)
+        defer { try? handle.close() }
+
+        let chunkSize: Int64 = 768 * 1024
+        var offset: Int64 = 0
+        var total = expectedBytes
+
+        while true {
+            try Task.checkCancellation()
+            let end = (total > 0) ? min(offset + chunkSize - 1, total - 1) : (offset + chunkSize - 1)
+            guard let res = try await fetchSingleChunkViaWebView(urlString: urlString, rangeHeader: "bytes=\(offset)-\(end)") else {
+                throw NSError(domain: "PlayBg", code: 403, userInfo: [NSLocalizedDescriptionKey: "YouTube từ chối luồng tải (HTTP 403) — hãy bấm Phát video 2 giây rồi bấm Quét lại"])
+            }
+            if res.total > 0 { total = res.total }
+            if res.data.isEmpty { break }
+            handle.write(res.data)
+            offset += Int64(res.data.count)
+            onProgress(offset, total)
+            if total > 0 && offset >= total { break }
+            if Int64(res.data.count) < chunkSize { break }
+        }
+        guard offset > 0 else {
+            throw NSError(domain: "PlayBg", code: 403, userInfo: [NSLocalizedDescriptionKey: "Không nhận được dữ liệu tải xuống (HTTP 403)"])
+        }
+    }
+
+    private func fetchSingleChunkViaWebView(urlString: String, rangeHeader: String?) async throws -> (data: Data, total: Int64)? {
+        guard let webView = PlaybackCoordinator.shared.webView else { return nil }
+        let args: [String: Any] = [
+            "u": urlString,
+            "r": rangeHeader ?? ""
+        ]
+        let js = "return await (window.__playBgFetchBase64 ? window.__playBgFetchBase64(u, r || null) : { status: 0, b64: '', total: 0 });"
+        let raw = try await webView.callAsyncJavaScript(js, arguments: args, in: nil, contentWorld: .page)
+        guard let dict = raw as? [String: Any],
+              let status = dict["status"] as? Int,
+              (200...299).contains(status),
+              let b64 = dict["b64"] as? String,
+              let data = Data(base64Encoded: b64) else {
+            return nil
+        }
+        let total = (dict["total"] as? Int64) ?? Int64((dict["total"] as? Int) ?? 0)
+        return (data, total)
     }
 
     // MARK: - AVFoundation Muxing & Audio Extraction

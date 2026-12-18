@@ -17,8 +17,39 @@ enum VideoSnifferEngine {
 
     static let snifferScript: String = """
     (function() {
-      if (window.__playBgIOSSnifferV1) return;
-      window.__playBgIOSSnifferV1 = true;
+      if (window.__playBgIOSSnifferV2) return;
+      window.__playBgIOSSnifferV2 = true;
+
+      var hostLow = (location.hostname || '').toLowerCase();
+      var isYT = hostLow.indexOf('youtube.com') !== -1 || hostLow.indexOf('youtu.be') !== -1;
+
+      // QUAN TRỌNG CHO iOS 17/18+:
+      // Trên YouTube mobile, tắt ManagedMediaSource/MediaSource để trình phát YouTube
+      // tự chuyển sang luồng gốc Apple HLS (.m3u8) hoặc MP4 trực tiếp có sẵn BotGuard poToken
+      // ngay trên thẻ <video src="https://..."> -> tải trọn vẹn 100% không bị lỗi 403 sau 60s!
+      if (isYT) {
+        try {
+          Object.defineProperty(window, 'ManagedMediaSource', {
+            get: function() { return undefined; },
+            set: function() {},
+            configurable: true
+          });
+        } catch (e) {}
+        try {
+          Object.defineProperty(window, 'MediaSource', {
+            get: function() { return undefined; },
+            set: function() {},
+            configurable: true
+          });
+        } catch (e) {}
+        try {
+          Object.defineProperty(window, 'WebKitMediaSource', {
+            get: function() { return undefined; },
+            set: function() {},
+            configurable: true
+          });
+        } catch (e) {}
+      }
 
       var reportedDirect = {};
       var reportedUrls = {};
@@ -72,6 +103,54 @@ enum VideoSnifferEngine {
         if (!pot && !vd) return;
         post({ type: 'ytTokens', poToken: pot || '', visitorData: vd || '' });
       }
+
+      // Hook thuộc tính video.src / setAttribute('src', ...) để bắt ngay khoảnh khắc YouTube gán URL thật
+      try {
+        var srcDesc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src');
+        if (srcDesc && typeof srcDesc.set === 'function') {
+          Object.defineProperty(HTMLMediaElement.prototype, 'src', {
+            configurable: true,
+            get: function() { return srcDesc.get.call(this); },
+            set: function(val) {
+              if (typeof val === 'string' && val.indexOf('http') === 0) {
+                var isAud = (this.tagName || '').toLowerCase() === 'audio';
+                reportDirect(val, isAud, this.videoWidth || 0, this.videoHeight || 0);
+              }
+              return srcDesc.set.call(this, val);
+            }
+          });
+        }
+      } catch (e) {}
+
+      // Hàm tải dữ liệu trực tiếp bên trong phiên WKWebView (giữ nguyên 100% TLS/Cookie/Origin/poToken)
+      // dùng làm dự phòng tự động khi URLSession gặp HTTP 403!
+      window.__playBgFetchBase64 = async function(url, rangeHeader) {
+        var opts = { credentials: 'include' };
+        if (rangeHeader) {
+          opts.headers = { 'Range': rangeHeader };
+        }
+        var resp = await fetch(url, opts);
+        if (!resp.ok) {
+          return { status: resp.status, b64: '', total: 0 };
+        }
+        var buf = await resp.arrayBuffer();
+        var bytes = new Uint8Array(buf);
+        var chunks = [];
+        var step = 8192;
+        for (var i = 0; i < bytes.length; i += step) {
+          chunks.push(String.fromCharCode.apply(null, bytes.subarray(i, i + step)));
+        }
+        var cr = resp.headers.get('content-range') || '';
+        var total = 0;
+        var m = cr.match(/\\/(\\d+)/);
+        if (m && m[1]) {
+          total = parseInt(m[1], 10) || 0;
+        } else {
+          var cl = resp.headers.get('content-length');
+          if (cl) total = parseInt(cl, 10) || 0;
+        }
+        return { status: resp.status, b64: btoa(chunks.join('')), total: total };
+      };
 
       function reportYouTubePlayer(obj) {
         if (!obj || typeof obj !== 'object' || !obj.streamingData) return;

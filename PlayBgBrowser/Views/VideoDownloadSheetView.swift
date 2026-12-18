@@ -144,20 +144,22 @@ struct VideoDownloadSheetView: View {
                         .padding(.vertical, 24)
                     } else if displayedOptions.isEmpty {
                         VStack(spacing: 10) {
-                            Text("Chưa phát hiện nguồn tải ở mục này")
+                            Text("Chưa bắt được luồng video trực tiếp")
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(.white)
-                            Text("Hãy bấm Phát video 1–2 giây trên trình duyệt để tự động bắt luồng HLS/MP4 gốc, sau đó bấm Quét lại.")
+                            Text("Hãy bấm Phát video 1–2 giây trên trình duyệt để iPhone tự bắt luồng gốc (HLS/MP4 có sẵn xác thực), rồi bấm nút bên dưới.")
                                 .font(.caption)
                                 .foregroundStyle(.white.opacity(0.68))
                                 .multilineTextAlignment(.center)
                             Button(action: onRescan) {
-                                Label("Quét lại trang", systemImage: "arrow.clockwise")
+                                Label("Tự phát & Quét luồng ngay", systemImage: "play.circle.fill")
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(.white)
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 8)
-                                    .background(Color.white.opacity(0.12))
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 9)
+                                    .background(
+                                        LinearGradient(colors: [roseAccent, violetAccent], startPoint: .leading, endPoint: .trailing)
+                                    )
                                     .clipShape(Capsule())
                             }
                         }
