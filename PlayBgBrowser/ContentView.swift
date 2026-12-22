@@ -2,26 +2,60 @@ import SwiftUI
 
 struct ContentView: View {
     @ObservedObject var coordinator = PlaybackCoordinator.shared
-    @StateObject private var browserNav = BrowserNavModel()
+    @ObservedObject var tabManager = BrowserTabManager.shared
 
     @State private var selectedTab: Int = 0
     @State private var pendingBrowserURL: URL?
+    @State private var pendingAutoPlay: Bool = false
     @State private var showSleepSheet: Bool = false
     @State private var showDownloadSheet: Bool = false
+    @State private var showTabSwitcher: Bool = false
+    @State private var showHistorySheet: Bool = false
+    @State private var browserBottomBarVisible: Bool = true
+    @State private var bottomBarRevealToken: Int = 0
 
     private let accentRose = Color(red: 0.96, green: 0.26, blue: 0.44)
+
+    private var shouldHideTabBar: Bool {
+        if coordinator.isFullscreen { return true }
+        if selectedTab == 0 && coordinator.autoHideBarsEnabled && !browserBottomBarVisible {
+            return true
+        }
+        return false
+    }
 
     var body: some View {
         ZStack(alignment: .bottom) {
             TabView(selection: $selectedTab) {
                 WebBrowserView(
                     coordinator: coordinator,
-                    navModel: browserNav,
+                    tabManager: tabManager,
                     pendingURL: $pendingBrowserURL,
+                    pendingAutoPlay: $pendingAutoPlay,
+                    bottomBarVisible: !shouldHideTabBar,
+                    onBrowserScrollDirection: { scrollingDown in
+                        guard coordinator.autoHideBarsEnabled else { return }
+                        withAnimation(.easeInOut(duration: 0.22)) {
+                            if scrollingDown {
+                                browserBottomBarVisible = false
+                            } else {
+                                browserBottomBarVisible = true
+                                bottomBarRevealToken += 1
+                            }
+                        }
+                    },
+                    onRevealBottomBar: {
+                        withAnimation(.easeInOut(duration: 0.22)) {
+                            browserBottomBarVisible = true
+                            bottomBarRevealToken += 1
+                        }
+                    },
+                    onOpenTabSwitcher: { showTabSwitcher = true },
+                    onOpenHistory: { showHistorySheet = true },
                     onOpenSleepTimer: { showSleepSheet = true },
                     onOpenDownloadSheet: { showDownloadSheet = true }
                 )
-                .toolbar(coordinator.isFullscreen ? .hidden : .visible, for: .tabBar)
+                .toolbar(shouldHideTabBar ? .hidden : .visible, for: .tabBar)
                 .tabItem {
                     Label("Trình duyệt", systemImage: "safari.fill")
                 }
@@ -39,6 +73,8 @@ struct ContentView: View {
 
                 StreamSettingsView(
                     coordinator: coordinator,
+                    tabManager: tabManager,
+                    onOpenHistory: { showHistorySheet = true },
                     onPlayDirectURL: { url, title in
                         coordinator.playWithAVPlayer(url: url, title: title, subtitle: "Stream Online • AVPlayer")
                         selectedTab = 1
@@ -59,7 +95,7 @@ struct ContentView: View {
             if shouldShowMiniBar && !coordinator.isFullscreen {
                 miniPlayerBar
                     .padding(.horizontal, 10)
-                    .padding(.bottom, 56)
+                    .padding(.bottom, shouldHideTabBar ? 18 : 56)
             }
 
             if let toast = coordinator.toastMessage {
@@ -71,12 +107,39 @@ struct ContentView: View {
                     .background(Color(red: 0.14, green: 0.16, blue: 0.24).opacity(0.95))
                     .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1))
                     .clipShape(Capsule())
-                    .padding(.bottom, (shouldShowMiniBar && !coordinator.isFullscreen) ? 118 : 64)
+                    .padding(.bottom, (shouldShowMiniBar && !coordinator.isFullscreen) ? 118 : (shouldHideTabBar ? 42 : 64))
                     .transition(.opacity)
             }
         }
         .statusBarHidden(coordinator.isFullscreen)
         .animation(.easeInOut(duration: 0.2), value: coordinator.toastMessage)
+        .task(id: "\(selectedTab)_\(coordinator.autoHideBarsEnabled)_\(browserBottomBarVisible)_\(bottomBarRevealToken)") {
+            if selectedTab != 0 || !coordinator.autoHideBarsEnabled {
+                browserBottomBarVisible = true
+                return
+            }
+            if browserBottomBarVisible {
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                if !Task.isCancelled && selectedTab == 0 && coordinator.autoHideBarsEnabled {
+                    withAnimation(.easeInOut(duration: 0.22)) {
+                        browserBottomBarVisible = false
+                    }
+                }
+            }
+        }
+        .onChange(of: coordinator.incomingExternalURL) { targetURL in
+            if let url = targetURL {
+                selectedTab = 0
+                pendingAutoPlay = coordinator.incomingAutoPlay
+                pendingBrowserURL = url
+                coordinator.incomingExternalURL = nil
+            }
+        }
+        .onChange(of: coordinator.videoDownloadEnabled) { enabled in
+            if !enabled {
+                showDownloadSheet = false
+            }
+        }
         .sheet(isPresented: $showDownloadSheet) {
             VideoDownloadSheetView(
                 onRescan: {
@@ -91,6 +154,30 @@ struct ContentView: View {
                         )
                         selectedTab = 1
                     }
+                }
+            )
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showTabSwitcher) {
+            TabSwitcherSheetView(
+                tabManager: tabManager,
+                coordinator: coordinator,
+                onOpenHistory: { showHistorySheet = true }
+            )
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showHistorySheet) {
+            HistorySheetView(
+                tabManager: tabManager,
+                onOpenInCurrentTab: { url in
+                    pendingBrowserURL = url
+                    selectedTab = 0
+                },
+                onOpenInNewTab: { url, title in
+                    tabManager.openNewTab(urlString: url.absoluteString, title: title, isIncognito: false)
+                    selectedTab = 0
                 }
             )
             .presentationDetents([.medium, .large])

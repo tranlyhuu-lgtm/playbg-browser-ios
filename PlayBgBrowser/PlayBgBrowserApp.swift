@@ -7,12 +7,16 @@ struct PlayBgBrowserApp: App {
 
     init() {
         _ = PlaybackCoordinator.shared
+        _ = BrowserTabManager.shared
     }
 
     var body: some Scene {
         WindowGroup {
             ContentView()
                 .preferredColorScheme(.dark)
+                .onOpenURL { url in
+                    PlaybackCoordinator.shared.handleIncomingDeepLink(url)
+                }
         }
         .onChange(of: scenePhase) { newPhase in
             switch newPhase {

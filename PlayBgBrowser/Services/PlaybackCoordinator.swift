@@ -39,6 +39,21 @@ final class PlaybackCoordinator: NSObject, ObservableObject {
             }
         }
     }
+    @Published var autoHideBarsEnabled: Bool = true {
+        didSet {
+            UserDefaults.standard.set(autoHideBarsEnabled, forKey: Keys.autoHideBarsEnabled)
+        }
+    }
+    @Published var videoDownloadEnabled: Bool = false {
+        didSet {
+            UserDefaults.standard.set(videoDownloadEnabled, forKey: Keys.videoDownloadEnabled)
+            if videoDownloadEnabled, let wv = webView {
+                VideoDownloadManager.shared.rescanCurrentPage(webView: wv)
+            }
+        }
+    }
+    @Published var incomingExternalURL: URL?
+    @Published var incomingAutoPlay: Bool = false
     @Published var isFullscreen: Bool = false
     @Published var isAppInBackground: Bool = false
     @Published var playbackSpeed: Float = 1.0
@@ -75,6 +90,8 @@ final class PlaybackCoordinator: NSObject, ObservableObject {
         static let backgroundPlay = "playbg_enabled"
         static let desktopMode = "playbg_desktop_mode"
         static let adBlockEnabled = "playbg_adblock_enabled"
+        static let autoHideBarsEnabled = "playbg_autohide_bars"
+        static let videoDownloadEnabled = "playbg_video_download_enabled"
         static let bookmarks = "playbg_bookmarks"
     }
 
@@ -86,6 +103,12 @@ final class PlaybackCoordinator: NSObject, ObservableObject {
         if UserDefaults.standard.object(forKey: Keys.adBlockEnabled) != nil {
             adBlockEnabled = UserDefaults.standard.bool(forKey: Keys.adBlockEnabled)
         }
+        if UserDefaults.standard.object(forKey: Keys.autoHideBarsEnabled) != nil {
+            autoHideBarsEnabled = UserDefaults.standard.bool(forKey: Keys.autoHideBarsEnabled)
+        }
+        if UserDefaults.standard.object(forKey: Keys.videoDownloadEnabled) != nil {
+            videoDownloadEnabled = UserDefaults.standard.bool(forKey: Keys.videoDownloadEnabled)
+        }
         desktopMode = UserDefaults.standard.bool(forKey: Keys.desktopMode)
         loadBookmarks()
         configureAudioSession()
@@ -93,6 +116,22 @@ final class PlaybackCoordinator: NSObject, ObservableObject {
         observePlayerState()
         observeAppLifecycleAndInterruptions()
         refreshOfflineLibrary()
+    }
+
+    func handleIncomingDeepLink(_ url: URL) {
+        let scheme = (url.scheme ?? "").lowercased()
+        if scheme == "playbg" {
+            let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            if let rawTarget = comps?.queryItems?.first(where: { $0.name == "url" })?.value,
+               let targetURL = URL(string: rawTarget) {
+                incomingAutoPlay = comps?.queryItems?.first(where: { $0.name == "autoplay" })?.value != "0"
+                incomingExternalURL = targetURL
+                showToast("Đang mở từ Nova AI...")
+            }
+        } else if scheme == "http" || scheme == "https" {
+            incomingAutoPlay = true
+            incomingExternalURL = url
+        }
     }
 
     // MARK: - Audio Session & Lock Screen Controls

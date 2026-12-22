@@ -2,7 +2,9 @@ import SwiftUI
 
 struct StreamSettingsView: View {
     @ObservedObject var coordinator: PlaybackCoordinator
+    @ObservedObject var tabManager: BrowserTabManager
     @ObservedObject var orientation = OrientationManager.shared
+    let onOpenHistory: () -> Void
     let onPlayDirectURL: (URL, String) -> Void
     let onOpenBookmark: (URL) -> Void
 
@@ -43,10 +45,16 @@ struct StreamSettingsView: View {
                     }
                 }
 
-                Section("Phát nền, Chặn quảng cáo & Màn hình") {
+                Section("Phát nền, Chặn quảng cáo & Giao diện") {
                     Toggle("Phát nền khi tắt màn hình", isOn: $coordinator.backgroundPlayEnabled)
                     Toggle("Chặn quảng cáo YouTube & Web (2 tầng)", isOn: $coordinator.adBlockEnabled)
+                    Toggle("Tự động ẩn thanh công cụ & thanh dưới", isOn: $coordinator.autoHideBarsEnabled)
+                    Toggle("Tính năng tải Video / MP3", isOn: $coordinator.videoDownloadEnabled)
                     Toggle("Trình duyệt chế độ Máy tính (Desktop)", isOn: $coordinator.desktopMode)
+
+                    Button(action: onOpenHistory) {
+                        Label("Lịch sử duyệt web (\(tabManager.history.count) trang)", systemImage: "clock.arrow.circlepath")
+                    }
 
                     Button {
                         orientation.toggleLandscape()
@@ -130,8 +138,8 @@ struct StreamSettingsView: View {
                     }
                 }
 
-                Section("Mẹo xem YouTube & Tải video trên iPhone") {
-                    Text("• Bấm Phát video 1–2 giây trên trình duyệt → nút \"Tải 1 chạm\" sẽ tự hiện ở góc dưới phải để chọn tải Video (1080p/720p/480p/360p MP4) hoặc Nhạc thuần (M4A/MP3).\n• Video tải xong tự lưu trong tab Video Offline và thư mục PlayBg Browser của ứng dụng Tệp (Files).\n• Bấm chip \"Full\" hoặc \"Xoay ngang\" trên thanh Trình duyệt để xem toàn màn hình tràn viền ngay cả khi iPhone đang khóa xoay.\n• Phiên bản: PlayBg Browser v1.5.1 (build 6) • iOS.")
+                Section("Mẹo xem YouTube & Liên kết Nova AI trên iPhone") {
+                    Text("• Dòng nút Tắt MH/Chặn QC và thanh điều hướng dưới tự ẩn khi cuộn trang — vuốt lên hoặc chạm nút ▲ ở mép dưới để hiện lại.\n• Bật \"Tính năng tải Video / MP3\" ở trên khi cần tải video 1 chạm (mặc định tắt cho gọn nhẹ).\n• Hỗ trợ nhiều Tab (kèm Tab ẩn danh), Lịch sử duyệt web và liên kết trực tiếp từ Nova AI (playbg://).\n• Phiên bản: PlayBg Browser v1.7.1 (build 7) • iOS.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
