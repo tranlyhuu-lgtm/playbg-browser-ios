@@ -81,6 +81,7 @@ final class PlaybackCoordinator: NSObject, ObservableObject {
 
     private var shouldResumeAVPlayerInBackground: Bool = false
     private var isAudioSessionConfigured: Bool = false
+    private var bgTransitionTaskID: UIBackgroundTaskIdentifier = .invalid
     private var sleepTimerTask: Task<Void, Never>?
     private var playerRateObserver: NSKeyValueObservation?
     private var endObserver: NSObjectProtocol?
@@ -277,12 +278,9 @@ final class PlaybackCoordinator: NSObject, ObservableObject {
     }
 
     @objc private func onAppWillResignActive() {
-        if backgroundPlayEnabled {
-            configureAudioSession(force: true)
-            if source == .browser {
-                // Kích hoạt lá chắn phát nền ngay thời điểm 0ms vừa bấm nút khóa màn hình
-                webView?.evaluateJavaScript("window.__bgMarkEnteringBg && window.__bgMarkEnteringBg();", completionHandler: nil)
-            }
+        // KHÔNG gọi configureAudioSession(force: true) ở đây vì sẽ làm gián đoạn audio của WKWebView!
+        if backgroundPlayEnabled && source == .browser {
+            webView?.evaluateJavaScript("window.__bgMarkEnteringBg && window.__bgMarkEnteringBg();", completionHandler: nil)
         }
         if source == .avPlayer {
             let activelyPlaying = (avPlayer.timeControlStatus == .playing || avPlayer.rate > 0)
@@ -310,7 +308,11 @@ final class PlaybackCoordinator: NSObject, ObservableObject {
            let optionsValue = userInfo[AVAudioSessionInterruptionOptionKey] as? UInt {
             let options = AVAudioSession.InterruptionOptions(rawValue: optionsValue)
             if options.contains(.shouldResume) && backgroundPlayEnabled {
-                configureAudioSession(force: true)
+                if source == .avPlayer {
+            configureAudioSession(force: true)
+        } else {
+            configureAudioSession(force: false)
+        }
                 if source == .avPlayer && shouldResumeAVPlayerInBackground {
                     avPlayer.playImmediately(atRate: playbackSpeed)
                 } else if source == .browser {
@@ -327,7 +329,11 @@ final class PlaybackCoordinator: NSObject, ObservableObject {
             pauseAll()
             return
         }
-        configureAudioSession(force: true)
+        if source == .avPlayer {
+            configureAudioSession(force: true)
+        } else {
+            configureAudioSession(force: false)
+        }
 
         if source == .avPlayer {
             let wantPlaying = shouldResumeAVPlayerInBackground ||
@@ -372,11 +378,30 @@ final class PlaybackCoordinator: NSObject, ObservableObject {
                 }
             }
         } else if source == .browser && !wasAlreadyInBackground {
-            // Với WKWebView: kích hoạt tức thì tại 0ms + các nhịp khôi phục siêu nhanh để không bị khựng 2 giây
+            // Giữ background task ngắn (3.5s) để iOS không đóng băng timer/JS của WKWebView trong lúc khóa màn hình
+            if bgTransitionTaskID != .invalid {
+                UIApplication.shared.endBackgroundTask(bgTransitionTaskID)
+                bgTransitionTaskID = .invalid
+            }
+            bgTransitionTaskID = UIApplication.shared.beginBackgroundTask(withName: "PlayBgResume") { [weak self] in
+                if let self, self.bgTransitionTaskID != .invalid {
+                    UIApplication.shared.endBackgroundTask(self.bgTransitionTaskID)
+                    self.bgTransitionTaskID = .invalid
+                }
+            }
+
+            // Đánh dấu + khôi phục liên tục từ 0ms đến 1.8s (bao trọn thời điểm WKWebView tự pause ở ~0.7s-1.0s)
             webView?.evaluateJavaScript("window.__bgMarkEnteringBg && window.__bgMarkEnteringBg();", completionHandler: nil)
-            for delay in [0.04, 0.12, 0.30, 0.65] {
+            for delay in [0.05, 0.15, 0.35, 0.70, 1.15, 1.80] {
                 DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                    self?.webView?.evaluateJavaScript("window.__bgResumeIfWasPlaying && window.__bgResumeIfWasPlaying();", completionHandler: nil)
+                    guard let self, self.isAppInBackground, self.backgroundPlayEnabled, self.source == .browser else { return }
+                    self.webView?.evaluateJavaScript("window.__bgResumeIfWasPlaying && window.__bgResumeIfWasPlaying();", completionHandler: nil)
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) { [weak self] in
+                if let self, self.bgTransitionTaskID != .invalid {
+                    UIApplication.shared.endBackgroundTask(self.bgTransitionTaskID)
+                    self.bgTransitionTaskID = .invalid
                 }
             }
         }
@@ -395,7 +420,11 @@ final class PlaybackCoordinator: NSObject, ObservableObject {
 
     func playWithAVPlayer(url: URL, title: String, subtitle: String) {
         pauseWebViewOnly()
-        configureAudioSession(force: true)
+        if source == .avPlayer {
+            configureAudioSession(force: true)
+        } else {
+            configureAudioSession(force: false)
+        }
 
         playerError = nil
         activeMediaURL = url

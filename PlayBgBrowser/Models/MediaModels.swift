@@ -95,19 +95,6 @@ enum BrowserURLHelper {
       document.addEventListener('pointerdown', markTap, true);
       document.addEventListener('click', markTap, true);
 
-      // Chặn lệnh video.pause() tự động từ trang web trong cửa sổ khóa màn hình (3 giây)
-      try {
-        var origPause = HTMLMediaElement.prototype.pause;
-        HTMLMediaElement.prototype.pause = function() {
-          var inBgGuard = Date.now() < (window.__bgEnteringBgUntil || 0);
-          var recentUserTap = (Date.now() - __bgLastUserTap) < 550;
-          if (inBgGuard && window.__bgWasPlaying && !window.__bgUserRequestedPause && !recentUserTap) {
-            return;
-          }
-          return origPause.apply(this, arguments);
-        };
-      } catch (e) {}
-
       document.addEventListener('play', function(e) {
         if (e && e.target && (e.target.tagName === 'VIDEO' || e.target.tagName === 'AUDIO')) {
           window.__bgWasPlaying = true;
@@ -122,7 +109,7 @@ enum BrowserURLHelper {
         }
       }, true);
 
-      // Nếu iOS WKWebView ép tạm dừng khi tắt màn hình -> khôi phục tức thì 0ms
+      // Khi iOS WKWebView tự pause lúc khóa màn hình -> gọi play() lại ngay lập tức (KHÔNG đè prototype.pause để tránh lệch state YouTube)
       document.addEventListener('pause', function(e) {
         var t = e && e.target;
         if (!t || (t.tagName !== 'VIDEO' && t.tagName !== 'AUDIO')) return;
@@ -130,20 +117,19 @@ enum BrowserURLHelper {
         var inBgGuard = Date.now() < (window.__bgEnteringBgUntil || 0);
         var recentUserTap = (Date.now() - __bgLastUserTap) < 550;
         if (window.__bgWasPlaying && !window.__bgUserRequestedPause && inBgGuard && !recentUserTap) {
-          Promise.resolve().then(function() { if (t.paused && !t.ended && window.__bgWasPlaying) t.play().catch(function(){}); });
-          setTimeout(function() { if (t.paused && !t.ended && window.__bgWasPlaying) t.play().catch(function(){}); }, 25);
+          setTimeout(function() { if (t.paused && !t.ended && window.__bgWasPlaying) t.play().catch(function(){}); }, 0);
+          setTimeout(function() { if (t.paused && !t.ended && window.__bgWasPlaying) t.play().catch(function(){}); }, 80);
         } else if (recentUserTap) {
           window.__bgWasPlaying = false;
         }
       }, true);
 
       window.__bgMarkEnteringBg = function() {
-        window.__bgEnteringBgUntil = Date.now() + 3000;
+        window.__bgEnteringBgUntil = Date.now() + 4000;
         if (window.__bgIsPlaying && window.__bgIsPlaying()) {
           window.__bgWasPlaying = true;
         }
-        if (window.__bgResumeIfWasPlaying) window.__bgResumeIfWasPlaying();
-        return true;
+        return window.__bgWasPlaying;
       };
 
       function mediaNodes() {
