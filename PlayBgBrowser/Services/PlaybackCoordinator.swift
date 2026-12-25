@@ -277,6 +277,13 @@ final class PlaybackCoordinator: NSObject, ObservableObject {
     }
 
     @objc private func onAppWillResignActive() {
+        if backgroundPlayEnabled {
+            configureAudioSession(force: true)
+            if source == .browser {
+                // Kích hoạt lá chắn phát nền ngay thời điểm 0ms vừa bấm nút khóa màn hình
+                webView?.evaluateJavaScript("window.__bgMarkEnteringBg && window.__bgMarkEnteringBg();", completionHandler: nil)
+            }
+        }
         if source == .avPlayer {
             let activelyPlaying = (avPlayer.timeControlStatus == .playing || avPlayer.rate > 0)
             if activelyPlaying {
@@ -365,8 +372,9 @@ final class PlaybackCoordinator: NSObject, ObservableObject {
                 }
             }
         } else if source == .browser && !wasAlreadyInBackground {
-            // Với WKWebView: thử khôi phục phát ngay sau khi vào nền nếu trang web vừa tự tạm dừng
-            for delay in [0.15, 0.45, 1.0] {
+            // Với WKWebView: kích hoạt tức thì tại 0ms + các nhịp khôi phục siêu nhanh để không bị khựng 2 giây
+            webView?.evaluateJavaScript("window.__bgMarkEnteringBg && window.__bgMarkEnteringBg();", completionHandler: nil)
+            for delay in [0.04, 0.12, 0.30, 0.65] {
                 DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                     self?.webView?.evaluateJavaScript("window.__bgResumeIfWasPlaying && window.__bgResumeIfWasPlaying();", completionHandler: nil)
                 }

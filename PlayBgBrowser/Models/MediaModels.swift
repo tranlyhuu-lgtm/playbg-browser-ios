@@ -86,6 +86,65 @@ enum BrowserURLHelper {
       window.addEventListener('pagehide', blockVis, true);
 
       window.__bgWasPlaying = false;
+      window.__bgEnteringBgUntil = 0;
+      window.__bgUserRequestedPause = false;
+      var __bgLastUserTap = 0;
+
+      var markTap = function() { __bgLastUserTap = Date.now(); };
+      document.addEventListener('touchstart', markTap, true);
+      document.addEventListener('pointerdown', markTap, true);
+      document.addEventListener('click', markTap, true);
+
+      // Chặn lệnh video.pause() tự động từ trang web trong cửa sổ khóa màn hình (3 giây)
+      try {
+        var origPause = HTMLMediaElement.prototype.pause;
+        HTMLMediaElement.prototype.pause = function() {
+          var inBgGuard = Date.now() < (window.__bgEnteringBgUntil || 0);
+          var recentUserTap = (Date.now() - __bgLastUserTap) < 550;
+          if (inBgGuard && window.__bgWasPlaying && !window.__bgUserRequestedPause && !recentUserTap) {
+            return;
+          }
+          return origPause.apply(this, arguments);
+        };
+      } catch (e) {}
+
+      document.addEventListener('play', function(e) {
+        if (e && e.target && (e.target.tagName === 'VIDEO' || e.target.tagName === 'AUDIO')) {
+          window.__bgWasPlaying = true;
+          window.__bgUserRequestedPause = false;
+        }
+      }, true);
+
+      document.addEventListener('playing', function(e) {
+        if (e && e.target && (e.target.tagName === 'VIDEO' || e.target.tagName === 'AUDIO')) {
+          window.__bgWasPlaying = true;
+          window.__bgUserRequestedPause = false;
+        }
+      }, true);
+
+      // Nếu iOS WKWebView ép tạm dừng khi tắt màn hình -> khôi phục tức thì 0ms
+      document.addEventListener('pause', function(e) {
+        var t = e && e.target;
+        if (!t || (t.tagName !== 'VIDEO' && t.tagName !== 'AUDIO')) return;
+        if (t.ended) return;
+        var inBgGuard = Date.now() < (window.__bgEnteringBgUntil || 0);
+        var recentUserTap = (Date.now() - __bgLastUserTap) < 550;
+        if (window.__bgWasPlaying && !window.__bgUserRequestedPause && inBgGuard && !recentUserTap) {
+          Promise.resolve().then(function() { if (t.paused && !t.ended && window.__bgWasPlaying) t.play().catch(function(){}); });
+          setTimeout(function() { if (t.paused && !t.ended && window.__bgWasPlaying) t.play().catch(function(){}); }, 25);
+        } else if (recentUserTap) {
+          window.__bgWasPlaying = false;
+        }
+      }, true);
+
+      window.__bgMarkEnteringBg = function() {
+        window.__bgEnteringBgUntil = Date.now() + 3000;
+        if (window.__bgIsPlaying && window.__bgIsPlaying()) {
+          window.__bgWasPlaying = true;
+        }
+        if (window.__bgResumeIfWasPlaying) window.__bgResumeIfWasPlaying();
+        return true;
+      };
 
       function mediaNodes() {
         return Array.prototype.slice.call(document.querySelectorAll('video, audio'));
@@ -122,10 +181,12 @@ enum BrowserURLHelper {
 
       window.__bgPause = function() {
         window.__bgWasPlaying = false;
+        window.__bgUserRequestedPause = true;
         var nodes = mediaNodes();
         for (var i = 0; i < nodes.length; i++) {
           if (!nodes[i].paused) nodes[i].pause();
         }
+        setTimeout(function() { window.__bgUserRequestedPause = false; }, 300);
         return true;
       };
 
@@ -137,8 +198,10 @@ enum BrowserURLHelper {
           window.__bgWasPlaying = true;
           return 'playing';
         } else {
+          window.__bgUserRequestedPause = true;
           m.pause();
           window.__bgWasPlaying = false;
+          setTimeout(function() { window.__bgUserRequestedPause = false; }, 300);
           return 'paused';
         }
       };
